@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101925">
+    <title>AnalisaInvest — Pasar Saham Indonesia</title>
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="AnalisaInvest beranda">
+        <span class="brand-mark">A</span>
+        <span>Analisa<span class="brand-accent">Invest</span></span>
+      </a>
+      <div class="market-status">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="market-status">Menghubungkan ke GoAPI</span>
+        <button class="icon-button" id="refresh-button" title="Perbarui data" aria-label="Perbarui data">↻</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <p class="eyebrow">PASAR MODAL INDONESIA</p>
+          <h1>Analisa pasar,<br><span>ambil keputusan terukur.</span></h1>
+          <p class="hero-copy">Pantau harga saham, jelajahi emiten BEI, dan temukan kandidat momentum berdasarkan data dan indikator teknikal.</p>
+        </div>
+        <div class="hero-note">
+          <span class="note-icon">↗</span>
+          <div><strong>Data melalui GoAPI</strong><small id="updated-at">Menunggu pembaruan pertama</small></div>
+        </div>
+      </section>
+
+      <section class="metrics" aria-label="Ringkasan pasar">
+        <article class="metric-card">
+          <span class="metric-label">EMITEN TERSEDIA</span>
+          <strong id="companies-count">—</strong>
+          <small>Dari direktori GoAPI IDX</small>
+        </article>
+        <article class="metric-card">
+          <span class="metric-label">HARGA TERSEDIA</span>
+          <strong id="quotes-count">—</strong>
+          <small>Quote yang diterima dari feed</small>
+        </article>
+        <article class="metric-card">
+          <span class="metric-label">KANDIDAT MOMENTUM</span>
+          <strong id="candidate-count">—</strong>
+          <small>Perubahan harian positif</small>
+        </article>
+        <article class="metric-card market-mood">
+          <span class="metric-label">PENGINGAT</span>
+          <strong>Analisa, bukan rekomendasi</strong>
+          <small>Verifikasi likuiditas dan risiko sendiri</small>
+        </article>
+      </section>
+
+      <section class="workspace">
+        <div class="panel market-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">PANTAUAN</p>
+              <h2>Pasar saham</h2>
+            </div>
+            <label class="search-box">
+              <span aria-hidden="true">⌕</span>
+              <input id="search-input" type="search" placeholder="Cari kode atau nama emiten" autocomplete="off">
+            </label>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="Daftar saham">
+            <button class="tab active" data-view="all" role="tab" aria-selected="true">Semua saham</button>
+            <button class="tab" data-view="momentum" role="tab" aria-selected="false">Screener momentum</button>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">EMITEN</th>
+                  <th scope="col">HARGA</th>
+                  <th scope="col">PERUBAHAN</th>
+                  <th scope="col">VOLUME</th>
+                  <th scope="col"></th>
+                </tr>
+              </thead>
+              <tbody id="stocks-body">
+                <tr><td colspan="5" class="empty-state">Mengambil data saham dari GoAPI…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-footer">
+            <span id="results-label">—</span>
+            <button id="load-more" class="text-button" hidden>Muat lebih banyak</button>
+          </div>
+        </div>
+
+        <aside class="panel detail-panel" id="detail-panel">
+          <div class="detail-placeholder">
+            <div class="chart-placeholder">⌁</div>
+            <p class="eyebrow">ANALISA EMITEN</p>
+            <h2>Pilih saham untuk memulai</h2>
+            <p>Pilih kode saham di tabel untuk melihat profil, indikator teknikal, dan ringkasan analisa historis.</p>
+          </div>
+        </aside>
+      </section>
+
+      <p class="disclaimer">Informasi dan sinyal teknikal di aplikasi ini hanya untuk edukasi, bukan saran investasi atau jaminan kinerja. Data dan waktu pembaruan mengikuti ketersediaan serta ketentuan feed GoAPI. Selalu lakukan riset mandiri.</p>
+    </main>
+
+    <script src="/app.js" defer></script>
+  </body>
+</html>
