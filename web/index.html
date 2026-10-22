@@ -70,29 +70,83 @@
           </div>
 
           <div class="tabs" role="tablist" aria-label="Daftar saham">
-            <button class="tab active" data-view="all" role="tab" aria-selected="true">Semua saham</button>
-            <button class="tab" data-view="momentum" role="tab" aria-selected="false">Screener momentum</button>
+            <button class="tab active" data-view="all" role="tab" aria-selected="true" aria-controls="screener-filters">Semua saham</button>
+            <button class="tab" data-view="screener" role="tab" aria-selected="false" aria-controls="screener-panel">Screener saham</button>
           </div>
 
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">EMITEN</th>
-                  <th scope="col">HARGA</th>
-                  <th scope="col">PERUBAHAN</th>
-                  <th scope="col">VOLUME</th>
-                  <th scope="col"></th>
-                </tr>
-              </thead>
-              <tbody id="stocks-body">
-                <tr><td colspan="5" class="empty-state">Mengambil data saham dari GoAPI…</td></tr>
-              </tbody>
-            </table>
+          <div id="stock-table-panel">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">EMITEN</th>
+                    <th scope="col">HARGA</th>
+                    <th scope="col">PERUBAHAN</th>
+                    <th scope="col">VOLUME</th>
+                    <th scope="col"></th>
+                  </tr>
+                </thead>
+                <tbody id="stocks-body">
+                  <tr><td colspan="5" class="empty-state">Mengambil data saham dari GoAPI…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-footer">
+              <span id="results-label">—</span>
+              <button id="load-more" class="text-button" hidden>Muat lebih banyak</button>
+            </div>
           </div>
-          <div class="table-footer">
-            <span id="results-label">—</span>
-            <button id="load-more" class="text-button" hidden>Muat lebih banyak</button>
+
+          <section class="screener-panel" id="screener-panel" hidden aria-label="Screener saham">
+            <div class="preset-row">
+              <label for="preset-select">Preset screener</label>
+              <select id="preset-select"></select>
+            </div>
+            <div class="preset-description">
+              <div><h3 id="preset-title"></h3><p id="preset-description"></p></div>
+              <span class="time-window" id="time-window" hidden></span>
+            </div>
+            <p class="time-warning" id="time-warning" role="status" hidden></p>
+            <div class="data-warning" id="data-warning" role="status"></div>
+            <div class="rule-heading">
+              <div><h3>Aturan penyaringan</h3><span id="rule-mode"></span></div>
+              <button class="text-button" id="add-rule" type="button">Tambah aturan</button>
+            </div>
+            <div class="rules-editor" id="rules-editor"></div>
+            <div class="screen-actions">
+              <button class="apply-filters" id="run-screener" type="button">Jalankan screener</button>
+              <span id="screen-status" role="status"></span>
+            </div>
+            <div class="result-heading">
+              <h3>Hasil screening</h3>
+              <div class="result-tabs" role="tablist" aria-label="Hasil screener">
+                <button type="button" class="result-tab active" data-result-view="matches" aria-selected="true">Lolos</button>
+                <button type="button" class="result-tab" data-result-view="nearMisses" aria-selected="false">Nyaris lolos</button>
+              </div>
+            </div>
+            <div class="table-wrap screener-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">KODE</th>
+                    <th scope="col">NAMA</th>
+                    <th scope="col">HARGA</th>
+                    <th scope="col">PERUBAHAN</th>
+                    <th scope="col">VOLUME</th>
+                    <th scope="col">NILAI</th>
+                    <th scope="col">NET FOREIGN</th>
+                    <th scope="col">BANDAR</th>
+                    <th scope="col">RULE LOLOS</th>
+                    <th scope="col">RULE GAGAL</th>
+                    <th scope="col">WATCHLIST</th>
+                  </tr>
+                </thead>
+                <tbody id="screener-results">
+                  <tr><td colspan="11" class="empty-state">Pilih preset dan jalankan screener.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="screener-disclaimer">Hasil screener adalah alat bantu seleksi, bukan rekomendasi beli atau jual. Aturan default dapat disesuaikan; metrik yang tidak tersedia tidak dipakai.</p>
           </div>
         </div>
 
@@ -109,6 +163,6 @@
       <p class="disclaimer">Informasi dan sinyal teknikal di aplikasi ini hanya untuk edukasi, bukan saran investasi atau jaminan kinerja. Data dan waktu pembaruan mengikuti ketersediaan serta ketentuan feed GoAPI. Selalu lakukan riset mandiri.</p>
     </main>
 
-    <script src="/app.js" defer></script>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>

@@ -141,13 +141,44 @@ function normalizeCompanies(payload) {
 }
 
 function normalizePrices(payload) {
+  const optionalFields = {
+    openPrice: ["open_price", "open", "opening_price"],
+    lowPrice: ["low_price", "low", "lowest_price"],
+    highPrice: ["high_price", "high", "highest_price"],
+    weekReturn1: ["week_return_1", "weekly_return", "week_return"],
+    nearHigh52w: ["near_high_52w", "near_high_52w_pct"],
+    priceMA5: ["price_ma5", "sma5", "ma5"],
+    priceMA20: ["price_ma20", "sma20", "ma20"],
+    priceMA50: ["price_ma50", "sma50", "ma50"],
+    priceMA200: ["price_ma200", "sma200", "ma200"],
+    volumeMA5: ["volume_ma5", "vol_ma5"],
+    volumeMA20: ["volume_ma20", "vol_ma20"],
+    volumeChange1d: ["volume_change_1d", "volume_change_pct"],
+    value: ["traded_value", "transaction_value", "turnover", "value"],
+    valueMA5: ["value_ma5", "turnover_ma5"],
+    valueMA20: ["value_ma20", "turnover_ma20"],
+    frequency: ["frequency", "trade_frequency", "transaction_count"],
+    rsi14: ["rsi14", "rsi_14"],
+    macd12_26: ["macd12_26", "macd"],
+    relativeStrength: ["relative_strength", "relative_strength_index"],
+    bandarValue: ["bandar_value"],
+    bandarValueMA20: ["bandar_value_ma20"],
+    bandarAccumDist: ["bandar_accum_dist", "bandar_accumulation_distribution"],
+    foreignFlow: ["foreign_flow"],
+    foreignFlowMA20: ["foreign_flow_ma20"],
+    netForeignBuySell: ["net_foreign_buy_sell", "net_foreign"],
+    roe_ttm: ["roe_ttm", "roe"],
+    netProfitMargin_ttm: ["net_profit_margin_ttm", "net_profit_margin"],
+    marketCap: ["market_cap", "marketcap"],
+    pbv: ["pbv", "price_to_book"],
+  };
   const prices = extractRows(payload)
     .map((row) => {
       const symbol = normalizeSymbol(row);
       if (!symbol) return null;
-      return {
+      const price = {
         symbol,
-        price: numeric(fieldValue(row, "price", "last_price", "current_price", "close", "last", "value")),
+        price: numeric(fieldValue(row, "price", "last_price", "current_price", "close", "last")),
         change: numeric(fieldValue(row, "change", "price_change", "change_value")),
         change_pct: numeric(
           fieldValue(row, "change_pct", "change_percent", "percent_change", "percentage"),
@@ -155,6 +186,10 @@ function normalizePrices(payload) {
         volume: numeric(fieldValue(row, "volume", "traded_volume", "total_volume")),
         quote_time: fieldValue(row, "timestamp", "time", "updated_at", "date"),
       };
+      for (const [field, keys] of Object.entries(optionalFields)) {
+        price[field] = numeric(fieldValue(row, ...keys));
+      }
+      return price;
     })
     .filter(Boolean);
   if (!prices.length) {

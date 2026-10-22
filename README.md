@@ -16,7 +16,9 @@ Buka `http://127.0.0.1:8000`. Tidak memerlukan Python, Java, atau dependensi npm
 ## Fitur
 
 - Direktori emiten dan quote yang disediakan GoAPI, dengan pencarian berdasarkan kode/nama.
-- Screener momentum yang mengurutkan saham dengan perubahan harian positif; ini bukan rekomendasi beli.
+- Delapan preset screener yang dapat diedit: Open Low, Silent Runner, BSJP, BPJS, To The Moon, Swing, Scalping, dan Saham Hindari.
+- Mesin screener mendukung mode ALL/MIN_MATCH, rule pembanding berpengali, hasil nyaris lolos, dan watchlist browser.
+- Rule yang datanya tidak diberikan GoAPI dinonaktifkan dan ditandai; aturan default merupakan titik awal yang dapat disesuaikan, bukan aturan resmi penyedia.
 - Profil, grafik histori penutupan, SMA 20/50, RSI 14, MACD, dan estimasi volatilitas tahunan.
 - Ringkasan teknikal berbasis aturan untuk membantu membaca indikator.
 - Pembaruan quote otomatis setiap 60 detik dan manual melalui tombol refresh.
@@ -25,4 +27,6 @@ Buka `http://127.0.0.1:8000`. Tidak memerlukan Python, Java, atau dependensi npm
 
 Ketersediaan, cakupan saham, latensi, timestamp, dan hak akses quote bergantung pada paket serta feed GoAPI. Aplikasi menampilkan jumlah emiten dan quote yang benar-benar diterima; cakupan 963 saham tidak diasumsikan sebelum dikonfirmasi oleh respons API. Waktu penerimaan respons bukan jaminan bahwa harga bersifat real-time di sisi penyedia. Data historis harus tersedia dari endpoint GoAPI untuk analisis indikator.
 
-Screener menggunakan perubahan harian yang dikembalikan feed, sementara analisa detail menghitung indikator dari histori harian yang diberikan API. Ringkasan bersifat edukatif, bukan saran investasi atau jaminan hasil.
+Screener hanya memakai field indikator yang benar-benar dikembalikan feed. Field fundamental, arus asing/bandar, OHLC, moving average, maupun indikator lain dapat tidak tersedia pada quote GoAPI; rule terkait dinonaktifkan dan aplikasi memberi peringatan. Preset screener adalah konfigurasi awal yang dapat diedit, bukan formula resmi atau saran investasi. Hasil screening terakhir per preset disimpan di penyimpanan browser.
+
+Jalankan pengujian mesin screener dengan `npm test`.
