@@ -4,164 +4,157 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#101925">
-    <title>AnalisaInvest — Pasar Saham Indonesia</title>
+    <title>XAU Terminal — AnalisaInvest</title>
     <link rel="stylesheet" href="/style.css">
   </head>
-  <body>
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="AnalisaInvest beranda">
-        <span class="brand-mark">A</span>
-        <span>Analisa<span class="brand-accent">Invest</span></span>
+  <body class="terminal-body">
+    <header class="topbar terminal-topbar">
+      <a class="brand" href="/" aria-label="XAU Terminal">
+        <span class="brand-mark">M</span>
+        <span>MetaTrader 5 <span class="brand-accent">· XAU Terminal</span></span>
       </a>
       <div class="market-status">
-        <span class="status-dot" id="status-dot"></span>
-        <span id="market-status">Menghubungkan ke GoAPI</span>
+        <span class="status-dot offline" id="status-dot"></span>
+        <span id="market-status">Menghubungkan ke MetaTrader 5</span>
         <button class="icon-button" id="refresh-button" title="Perbarui data" aria-label="Perbarui data">↻</button>
       </div>
     </header>
 
-    <main>
-      <section class="hero">
+    <nav class="terminal-menubar" aria-label="Menu terminal">
+      <span>File</span><span>View</span><span>Insert</span><span>Charts</span><span>Tools</span><span>Window</span><span>Help</span>
+    </nav>
+
+    <main class="terminal-main">
+      <section class="terminal-heading">
         <div>
-          <p class="eyebrow">PASAR MODAL INDONESIA</p>
-          <h1>Analisa pasar,<br><span>ambil keputusan terukur.</span></h1>
-          <p class="hero-copy">Pantau harga saham, jelajahi emiten BEI, dan temukan kandidat momentum berdasarkan data dan indikator teknikal.</p>
+          <p class="eyebrow">MARKET WATCH / CHARTS / TOOLBOX</p>
+          <h1>Gold <span>Spot</span></h1>
+          <p class="terminal-subtitle">XAUUSD · Feed lokal MetaTrader 5</p>
         </div>
-        <div class="hero-note">
-          <span class="note-icon">↗</span>
-          <div><strong>Data melalui GoAPI</strong><small id="updated-at">Menunggu pembaruan pertama</small></div>
+        <div class="terminal-connection">
+          <span class="connection-label">TERMINAL</span>
+          <strong id="terminal-name">Menunggu koneksi</strong>
+          <small id="broker-name">Buka MetaTrader 5 dan login ke akun broker.</small>
         </div>
       </section>
 
-      <section class="metrics" aria-label="Ringkasan pasar">
-        <article class="metric-card">
-          <span class="metric-label">EMITEN TERSEDIA</span>
-          <strong id="companies-count">—</strong>
-          <small>Dari direktori GoAPI IDX</small>
+      <section class="quote-strip" aria-label="Harga dan ringkasan XAUUSD">
+        <article class="quote-primary">
+          <span class="quote-label">XAUUSD · GOLD SPOT</span>
+          <strong id="last-price">—</strong>
+          <span id="price-change" class="quote-change">Menunggu data terminal</span>
         </article>
-        <article class="metric-card">
-          <span class="metric-label">HARGA TERSEDIA</span>
-          <strong id="quotes-count">—</strong>
-          <small>Quote yang diterima dari feed</small>
-        </article>
-        <article class="metric-card">
-          <span class="metric-label">KANDIDAT MOMENTUM</span>
-          <strong id="candidate-count">—</strong>
-          <small>Perubahan harian positif</small>
-        </article>
-        <article class="metric-card market-mood">
-          <span class="metric-label">PENGINGAT</span>
-          <strong>Analisa, bukan rekomendasi</strong>
-          <small>Verifikasi likuiditas dan risiko sendiri</small>
-        </article>
+        <article class="quote-stat"><span>BID</span><strong id="bid-price">—</strong></article>
+        <article class="quote-stat"><span>ASK</span><strong id="ask-price">—</strong></article>
+        <article class="quote-stat"><span>SPREAD</span><strong id="spread-value">—</strong></article>
+        <article class="quote-stat"><span>HIGH BAR</span><strong id="high-price">—</strong></article>
+        <article class="quote-stat"><span>LOW BAR</span><strong id="low-price">—</strong></article>
       </section>
 
-      <section class="workspace">
-        <div class="panel market-panel">
-          <div class="panel-heading">
-            <div>
-              <p class="eyebrow">PANTAUAN</p>
-              <h2>Pasar saham</h2>
-            </div>
-            <label class="search-box">
-              <span aria-hidden="true">⌕</span>
-              <input id="search-input" type="search" placeholder="Cari kode atau nama emiten" autocomplete="off">
-            </label>
+      <section class="terminal-workspace">
+        <aside class="terminal-panel market-watch-panel">
+          <div class="terminal-section-heading"><strong>Market Watch</strong><span>⌄</span></div>
+          <div class="market-watch-columns"><span>Simbol</span><span>Bid</span><span>Ask</span></div>
+          <div class="market-watch-row selected">
+            <span><i class="gold-dot"></i>XAUUSD</span>
+            <strong id="watch-bid">—</strong>
+            <strong id="watch-ask">—</strong>
           </div>
+          <div class="market-watch-detail"><span>Spread</span><strong id="watch-spread">—</strong></div>
+          <div class="market-watch-detail"><span>High / Low</span><strong><span id="watch-high">—</span> / <span id="watch-low">—</span></strong></div>
+          <div class="watch-account-card">
+            <span>CONNECTION</span>
+            <strong id="watch-connection">Menunggu feed</strong>
+            <small id="watch-updated">Belum diperbarui</small>
+          </div>
+        </aside>
 
-          <div class="tabs" role="tablist" aria-label="Daftar saham">
-            <button class="tab active" data-view="all" role="tab" aria-selected="true" aria-controls="screener-filters">Semua saham</button>
-            <button class="tab" data-view="screener" role="tab" aria-selected="false" aria-controls="screener-panel">Screener saham</button>
+        <div class="terminal-panel chart-panel">
+          <div class="chart-toolbar">
+            <div class="chart-symbol"><span class="symbol-badge">XAU</span><div><strong id="chart-symbol">XAUUSD</strong><small id="chart-time-label">Gold Spot</small></div></div>
+            <div class="timeframe-picker" role="group" aria-label="Timeframe chart">
+              <button data-timeframe="M1" type="button">M1</button>
+              <button data-timeframe="M5" type="button">M5</button>
+              <button data-timeframe="M15" type="button">M15</button>
+              <button data-timeframe="M30" type="button">M30</button>
+              <button data-timeframe="H1" class="active" type="button">H1</button>
+              <button data-timeframe="H4" type="button">H4</button>
+              <button data-timeframe="D1" type="button">D1</button>
+            </div>
+            <button class="secondary-button chart-refresh" id="chart-refresh" type="button">Perbarui</button>
           </div>
-
-          <div id="stock-table-panel">
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">EMITEN</th>
-                    <th scope="col">HARGA</th>
-                    <th scope="col">PERUBAHAN</th>
-                    <th scope="col">VOLUME</th>
-                    <th scope="col"></th>
-                  </tr>
-                </thead>
-                <tbody id="stocks-body">
-                  <tr><td colspan="5" class="empty-state">Mengambil data saham dari GoAPI…</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="table-footer">
-              <span id="results-label">—</span>
-              <button id="load-more" class="text-button" hidden>Muat lebih banyak</button>
-            </div>
+          <div class="indicator-legend">
+            <span class="legend-price" id="legend-price">XAUUSD —</span>
+            <span class="legend-sma20">SMA 20 <b id="legend-sma20">—</b></span>
+            <span class="legend-sma50">SMA 50 <b id="legend-sma50">—</b></span>
           </div>
-
-          <section class="screener-panel" id="screener-panel" hidden aria-label="Screener saham">
-            <div class="preset-row">
-              <label for="preset-select">Preset screener</label>
-              <select id="preset-select"></select>
-            </div>
-            <div class="preset-description">
-              <div><h3 id="preset-title"></h3><p id="preset-description"></p></div>
-              <span class="time-window" id="time-window" hidden></span>
-            </div>
-            <p class="time-warning" id="time-warning" role="status" hidden></p>
-            <div class="data-warning" id="data-warning" role="status"></div>
-            <div class="rule-heading">
-              <div><h3>Aturan penyaringan</h3><span id="rule-mode"></span></div>
-              <button class="text-button" id="add-rule" type="button">Tambah aturan</button>
-            </div>
-            <div class="rules-editor" id="rules-editor"></div>
-            <div class="screen-actions">
-              <button class="apply-filters" id="run-screener" type="button">Jalankan screener</button>
-              <span id="screen-status" role="status"></span>
-            </div>
-            <div class="result-heading">
-              <h3>Hasil screening</h3>
-              <div class="result-tabs" role="tablist" aria-label="Hasil screener">
-                <button type="button" class="result-tab active" data-result-view="matches" aria-selected="true">Lolos</button>
-                <button type="button" class="result-tab" data-result-view="nearMisses" aria-selected="false">Nyaris lolos</button>
-              </div>
-            </div>
-            <div class="table-wrap screener-table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">KODE</th>
-                    <th scope="col">NAMA</th>
-                    <th scope="col">HARGA</th>
-                    <th scope="col">PERUBAHAN</th>
-                    <th scope="col">VOLUME</th>
-                    <th scope="col">NILAI</th>
-                    <th scope="col">NET FOREIGN</th>
-                    <th scope="col">BANDAR</th>
-                    <th scope="col">RULE LOLOS</th>
-                    <th scope="col">RULE GAGAL</th>
-                    <th scope="col">WATCHLIST</th>
-                  </tr>
-                </thead>
-                <tbody id="screener-results">
-                  <tr><td colspan="11" class="empty-state">Pilih preset dan jalankan screener.</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <p class="screener-disclaimer">Hasil screener adalah alat bantu seleksi, bukan rekomendasi beli atau jual. Aturan default dapat disesuaikan; metrik yang tidak tersedia tidak dipakai.</p>
+          <div class="chart-wrap" id="chart-wrap">
+            <div class="chart-empty"><span class="spinner"></span><p>Menunggu data historis dari MetaTrader 5…</p></div>
           </div>
+          <div class="chart-footer"><span id="history-label">Histori 500 candle</span><span id="updated-at">Belum diperbarui</span></div>
         </div>
 
-        <aside class="panel detail-panel" id="detail-panel">
-          <div class="detail-placeholder">
-            <div class="chart-placeholder">⌁</div>
-            <p class="eyebrow">ANALISA EMITEN</p>
-            <h2>Pilih saham untuk memulai</h2>
-            <p>Pilih kode saham di tabel untuk melihat profil, indikator teknikal, dan ringkasan analisa historis.</p>
+        <aside class="terminal-panel analysis-panel">
+          <div class="analysis-panel-heading"><div><p class="eyebrow">SIGNALS</p><h2>Analisa teknikal</h2></div><span id="trend-badge" class="trend-badge neutral">Netral</span></div>
+          <div class="technical-grid">
+            <div class="technical-stat"><span>SMA 20</span><strong id="sma20-value">—</strong></div>
+            <div class="technical-stat"><span>SMA 50</span><strong id="sma50-value">—</strong></div>
+            <div class="technical-stat"><span>RSI 14</span><strong id="rsi-value">—</strong><small id="rsi-state">Momentum</small></div>
+            <div class="technical-stat"><span>ATR 14</span><strong id="atr-value">—</strong><small>Volatilitas harga</small></div>
+            <div class="technical-stat"><span>MACD 12/26</span><strong id="macd-value">—</strong></div>
+            <div class="technical-stat"><span>MACD SIGNAL</span><strong id="macd-signal-value">—</strong></div>
           </div>
+          <div class="signal-card"><span class="signal-label">KONDISI TREN</span><strong id="trend-title">Menunggu data</strong><p id="trend-description">Buka terminal MetaTrader 5 yang sudah login dan pastikan simbol XAUUSD tersedia pada broker.</p></div>
+          <div class="symbol-details"><p class="eyebrow">SPESIFIKASI SIMBOL</p><div><span>Digits</span><strong id="symbol-digits">—</strong></div><div><span>Point</span><strong id="symbol-point">—</strong></div><div><span>Contract size</span><strong id="contract-size">—</strong></div><div><span>Currency</span><strong id="currency">—</strong></div></div>
         </aside>
       </section>
 
-      <p class="disclaimer">Informasi dan sinyal teknikal di aplikasi ini hanya untuk edukasi, bukan saran investasi atau jaminan kinerja. Data dan waktu pembaruan mengikuti ketersediaan serta ketentuan feed GoAPI. Selalu lakukan riset mandiri.</p>
+      <section class="terminal-panel feed-panel">
+        <div><p class="eyebrow">KONEKSI PASAR</p><h2>Status feed lokal</h2></div>
+        <p id="connection-message" role="status">Menghubungkan ke terminal MT5 desktop pada komputer ini.</p>
+        <small>Harga dan portofolio berasal dari terminal MT5 lokal. Hanya EA EksekusiXau pada akun demo yang dapat mengirim order; web hanya mengirim perintah aktif/nonaktif ke Flask lokal.</small>
+      </section>
+
+      <section class="portfolio-grid" aria-label="Portofolio dan bot demo">
+        <article class="terminal-panel portfolio-panel">
+          <div class="portfolio-heading">
+            <div><p class="eyebrow">AKUN DEMO MT5</p><h2>Portofolio</h2></div>
+            <span id="portfolio-connection" class="portfolio-state offline">Menunggu EA</span>
+          </div>
+          <div class="portfolio-balance-grid">
+            <div><span>Saldo</span><strong id="portfolio-balance">—</strong></div>
+            <div><span>Ekuitas</span><strong id="portfolio-equity">—</strong></div>
+            <div><span>Margin</span><strong id="portfolio-margin">—</strong></div>
+            <div><span>Margin bebas</span><strong id="portfolio-free-margin">—</strong></div>
+          </div>
+          <div class="positions-heading"><strong>Posisi terbuka</strong><span id="positions-count">0 posisi</span></div>
+          <div class="positions-table-wrap">
+            <table class="positions-table">
+              <thead><tr><th>Simbol</th><th>Arah</th><th>Lot</th><th>Harga</th><th>SL / TP</th><th>P/L</th></tr></thead>
+              <tbody id="portfolio-positions"><tr><td colspan="6">Menunggu data dari EA demo.</td></tr></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="terminal-panel bot-panel">
+          <div class="portfolio-heading">
+            <div><p class="eyebrow">EKSEKUSI OTOMATIS</p><h2>Bot analisa</h2></div>
+            <span id="bot-status" class="portfolio-state offline">Nonaktif</span>
+          </div>
+          <p class="bot-description">Bot mengikuti sinyal candle tertutup Flask dan aturan risiko EA. Perintah aktif/nonaktif dikirim ke EA MT5.</p>
+          <button class="bot-toggle-button" id="bot-toggle" type="button" disabled>Menunggu koneksi akun demo</button>
+          <p class="bot-safety-note">Khusus akun demo. Risiko 0,25% per transaksi, SL berbasis ATR, target 2R, maksimal 3 transaksi per hari, batas rugi harian 1% dan drawdown 5%. Menonaktifkan bot hanya mencegah entry baru; posisi terbuka tetap memiliki SL/TP di MT5.</p>
+          <p id="bot-message" class="bot-message" role="status">Hubungkan EA EksekusiXau untuk mengaktifkan kontrol bot.</p>
+        </article>
+      </section>
+
+      <p class="disclaimer">Analisa teknikal ini merupakan alat bantu edukasi, bukan rekomendasi transaksi. Perdagangan XAUUSD berisiko tinggi; periksa spread, ukuran kontrak, leverage, dan spesifikasi broker Anda.</p>
     </main>
+    <footer class="terminal-statusbar">
+      <span><i class="status-dot offline" id="footer-status-dot"></i><span id="footer-status">Menghubungkan ke server</span></span>
+      <span>DEMO TRADING · XAUUSD</span>
+      <span id="footer-timeframe">H1</span>
+    </footer>
 
     <script type="module" src="/app.js"></script>
   </body>

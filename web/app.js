@@ -1,607 +1,670 @@
-import {
-  DEFAULT_SCREENERS,
-  FIELD_DEFINITIONS,
-  OPERATORS,
-  runScreener,
-} from "./screener-engine.js";
-
 const state = {
-  companies: [],
-  prices: new Map(),
-  view: "all",
-  query: "",
-  screeners: structuredClone(DEFAULT_SCREENERS),
-  selectedScreenerId: DEFAULT_SCREENERS[0].id,
-  resultView: "matches",
-  screenResults: new Map(),
-  watchlist: new Set(),
-  visibleCount: 50,
-  selectedSymbol: null,
+  bars: 500,
+  candles: [],
+  indicators: null,
+  tick: null,
+  positions: [],
+  tickRequestInProgress: false,
+  portfolioConnected: false,
+  botEnabled: false,
+  botApplied: false,
+  botRequestInProgress: false,
 };
+
+let tfAktif = "H1";
+let candleRequestId = 0;
 
 const elements = {
   status: document.querySelector("#market-status"),
   statusDot: document.querySelector("#status-dot"),
+  terminalName: document.querySelector("#terminal-name"),
+  brokerName: document.querySelector("#broker-name"),
+  lastPrice: document.querySelector("#last-price"),
+  priceChange: document.querySelector("#price-change"),
+  bid: document.querySelector("#bid-price"),
+  ask: document.querySelector("#ask-price"),
+  spread: document.querySelector("#spread-value"),
+  high: document.querySelector("#high-price"),
+  low: document.querySelector("#low-price"),
+  chart: document.querySelector("#chart-wrap"),
+  chartSymbol: document.querySelector("#chart-symbol"),
+  chartTimeLabel: document.querySelector("#chart-time-label"),
+  historyLabel: document.querySelector("#history-label"),
   updatedAt: document.querySelector("#updated-at"),
-  companiesCount: document.querySelector("#companies-count"),
-  quotesCount: document.querySelector("#quotes-count"),
-  candidateCount: document.querySelector("#candidate-count"),
-  search: document.querySelector("#search-input"),
-  stocksBody: document.querySelector("#stocks-body"),
-  resultsLabel: document.querySelector("#results-label"),
-  loadMore: document.querySelector("#load-more"),
-  detail: document.querySelector("#detail-panel"),
-  stockTable: document.querySelector("#stock-table-panel"),
-  screenerPanel: document.querySelector("#screener-panel"),
-  presetSelect: document.querySelector("#preset-select"),
-  presetTitle: document.querySelector("#preset-title"),
-  presetDescription: document.querySelector("#preset-description"),
-  timeWindow: document.querySelector("#time-window"),
-  timeWarning: document.querySelector("#time-warning"),
-  dataWarning: document.querySelector("#data-warning"),
-  ruleMode: document.querySelector("#rule-mode"),
-  rulesEditor: document.querySelector("#rules-editor"),
-  screenStatus: document.querySelector("#screen-status"),
-  screenerResults: document.querySelector("#screener-results"),
+  sma20: document.querySelector("#sma20-value"),
+  sma50: document.querySelector("#sma50-value"),
+  rsi: document.querySelector("#rsi-value"),
+  rsiState: document.querySelector("#rsi-state"),
+  atr: document.querySelector("#atr-value"),
+  macd: document.querySelector("#macd-value"),
+  macdSignal: document.querySelector("#macd-signal-value"),
+  trendBadge: document.querySelector("#trend-badge"),
+  trendTitle: document.querySelector("#trend-title"),
+  trendDescription: document.querySelector("#trend-description"),
+  digits: document.querySelector("#symbol-digits"),
+  point: document.querySelector("#symbol-point"),
+  contractSize: document.querySelector("#contract-size"),
+  currency: document.querySelector("#currency"),
+  connectionMessage: document.querySelector("#connection-message"),
+  portfolioConnection: document.querySelector("#portfolio-connection"),
+  portfolioBalance: document.querySelector("#portfolio-balance"),
+  portfolioEquity: document.querySelector("#portfolio-equity"),
+  portfolioMargin: document.querySelector("#portfolio-margin"),
+  portfolioFreeMargin: document.querySelector("#portfolio-free-margin"),
+  positionsCount: document.querySelector("#positions-count"),
+  portfolioPositions: document.querySelector("#portfolio-positions"),
+  botStatus: document.querySelector("#bot-status"),
+  botToggle: document.querySelector("#bot-toggle"),
+  botMessage: document.querySelector("#bot-message"),
+  watchBid: document.querySelector("#watch-bid"),
+  watchAsk: document.querySelector("#watch-ask"),
+  watchSpread: document.querySelector("#watch-spread"),
+  watchHigh: document.querySelector("#watch-high"),
+  watchLow: document.querySelector("#watch-low"),
+  watchConnection: document.querySelector("#watch-connection"),
+  watchUpdated: document.querySelector("#watch-updated"),
+  footerStatusDot: document.querySelector("#footer-status-dot"),
+  footerStatus: document.querySelector("#footer-status"),
+  footerTimeframe: document.querySelector("#footer-timeframe"),
 };
-
-const fieldNames = new Map(FIELD_DEFINITIONS);
 
 function formatNumber(value, digits = 2) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) {
     return "—";
   }
-  return new Intl.NumberFormat("id-ID", {
-    minimumFractionDigits: 0,
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(Number(value));
-}
-
-function formatPrice(value) {
-  return value === null || value === undefined
-    ? "—"
-    : `Rp ${formatNumber(value, 2)}`;
-}
-
-function formatPercent(value) {
-  if (value === null || value === undefined) return "—";
-  const numeric = Number(value);
-  return `${numeric > 0 ? "+" : ""}${formatNumber(numeric, 2)}%`;
 }
 
 function formatTimestamp(value) {
   if (!value) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? String(value)
-    : new Intl.DateTimeFormat("id-ID", {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone: "Asia/Jakarta",
-      }).format(date);
-}
-
-function setStatus(message, healthy = true) {
-  elements.status.textContent = message;
-  elements.statusDot.classList.toggle("offline", !healthy);
-}
-
-async function fetchJson(url) {
-  const response = await fetch(url, { cache: "no-store" });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-  return data;
-}
-
-async function refreshMarket() {
-  setStatus("Memperbarui feed GoAPI…");
-  try {
-    const [companyData, priceData] = await Promise.all([
-      fetchJson("/api/companies"),
-      fetchJson("/api/prices"),
-    ]);
-    state.companies = companyData.companies;
-    state.prices = new Map(priceData.prices.map((quote) => [quote.symbol, quote]));
-    elements.companiesCount.textContent = formatNumber(state.companies.length, 0);
-    elements.quotesCount.textContent = formatNumber(state.prices.size, 0);
-    elements.updatedAt.textContent = `Diterima ${formatTimestamp(priceData.as_of)} WIB`;
-    setStatus("Feed GoAPI terhubung");
-    renderStocks();
-    renderScreenerConfiguration();
-  } catch (error) {
-    setStatus("Feed GoAPI tidak tersedia", false);
-    showError(error.message);
-  }
-}
-
-function visibleStocks() {
-  const query = state.query.trim().toLowerCase();
-  const candidates = state.companies.filter((company) => {
-    return (
-      !query ||
-      company.symbol.toLowerCase().includes(query) ||
-      String(company.name).toLowerCase().includes(query)
-    );
-  });
-  return candidates;
-}
-
-function renderStocks() {
-  elements.stockTable.hidden = state.view !== "all";
-  elements.screenerPanel.hidden = state.view !== "screener";
-  if (state.view === "screener") return;
-  const stocks = visibleStocks();
-  elements.candidateCount.textContent = formatNumber(
-    state.companies.filter((company) => {
-      const quote = state.prices.get(company.symbol);
-      return quote && quote.change_pct > 0;
-    }).length,
-    0,
-  );
-  const page = stocks.slice(0, state.visibleCount);
-  elements.resultsLabel.textContent = `${formatNumber(stocks.length, 0)} saham`;
-  elements.loadMore.hidden = page.length >= stocks.length;
-
-  if (!page.length) {
-    elements.stocksBody.innerHTML =
-      `<tr><td colspan="5" class="empty-state">${state.companies.length ? "Tidak ada saham yang cocok dengan pencarian." : "Daftar saham belum tersedia."}</td></tr>`;
-    return;
-  }
-
-  elements.stocksBody.innerHTML = page
-    .map((company) => {
-      const quote = state.prices.get(company.symbol);
-      const changeClass =
-        quote?.change_pct > 0
-          ? "positive"
-          : quote?.change_pct < 0
-            ? "negative"
-            : "muted";
-      const selected = state.selectedSymbol === company.symbol ? "selected" : "";
-      return `<tr class="stock-row ${selected}" data-symbol="${escapeHtml(company.symbol)}">
-        <td><span class="ticker">${escapeHtml(company.symbol)}</span><span class="company-name">${escapeHtml(company.name)}</span></td>
-        <td class="price-cell">${formatPrice(quote?.price)}</td>
-        <td><span class="change ${changeClass}">${formatPercent(quote?.change_pct)}</span></td>
-        <td class="volume-cell">${formatNumber(quote?.volume, 0)}</td>
-        <td><button class="row-action" data-open="${escapeHtml(company.symbol)}" aria-label="Analisa ${escapeHtml(company.symbol)}">›</button></td>
-      </tr>`;
-    })
-    .join("");
-}
-
-function getScreener() {
-  return state.screeners.find((screener) => screener.id === state.selectedScreenerId);
-}
-
-function getStocksForScreening() {
-  return state.companies.map((company) => {
-    const quote = state.prices.get(company.symbol) ?? {};
-    return {
-      ...quote,
-      symbol: company.symbol,
-      name: company.name,
-      sector: company.sector,
-      priceChange: quote.change_pct,
-      value: quote.value,
-      netForeignBuySell: quote.netForeignBuySell,
-      bandarAccumDist: quote.bandarAccumDist,
-    };
-  });
-}
-
-function availableFields(stocks) {
-  return new Set(
-    FIELD_DEFINITIONS
-      .filter(([field]) => stocks.some((stock) => Number.isFinite(stock[field])))
-      .map(([field]) => field),
-  );
-}
-
-function timeWindowIsActive(timeWindow) {
-  if (!timeWindow) return true;
-  const parts = new Intl.DateTimeFormat("en-GB", {
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("id-ID", {
+    dateStyle: "medium",
+    timeStyle: "medium",
     timeZone: "Asia/Jakarta",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date());
-  const current = Number(parts.find((part) => part.type === "hour").value) * 60 +
-    Number(parts.find((part) => part.type === "minute").value);
-  const [startText, endText] = timeWindow.split("-");
-  const toMinutes = (text) => {
-    const [hour, minute] = text.split(":").map(Number);
-    return hour * 60 + minute;
+  }).format(date);
+}
+
+function setConnection(message, connected = false) {
+  elements.status.textContent = connected ? "MetaTrader 5 terhubung" : "MetaTrader 5 tidak tersedia";
+  elements.statusDot.classList.toggle("offline", !connected);
+  elements.footerStatusDot.classList.toggle("offline", !connected);
+  elements.footerStatus.textContent = connected ? "Koneksi aktif" : "Tidak ada koneksi";
+  elements.watchConnection.textContent = connected ? "Terhubung" : "Menunggu feed";
+  elements.watchUpdated.textContent = connected ? formatTimestamp(Date.now()) : "Belum diperbarui";
+  elements.connectionMessage.textContent = message;
+}
+
+function timestampMilliseconds(value) {
+  const timestamp = typeof value === "number" ? value : Number(value);
+  if (Number.isFinite(timestamp)) {
+    return timestamp < 1_000_000_000_000 ? timestamp * 1_000 : timestamp;
+  }
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? NaN : parsed;
+}
+
+function calculateIndicators(candles) {
+  const closes = candles.map((candle) => candle.close);
+  const average = (values) => values.length
+    ? values.reduce((sum, value) => sum + value, 0) / values.length
+    : null;
+  const sma = (period) => closes.length >= period
+    ? average(closes.slice(-period))
+    : null;
+  const gains = [];
+  const losses = [];
+  for (let index = Math.max(1, closes.length - 14); index < closes.length; index += 1) {
+    const change = closes[index] - closes[index - 1];
+    gains.push(Math.max(change, 0));
+    losses.push(Math.max(-change, 0));
+  }
+  const averageGain = average(gains);
+  const averageLoss = average(losses);
+  const rsi14 = gains.length < 14
+    ? null
+    : averageLoss === 0
+      ? 100
+      : 100 - (100 / (1 + averageGain / averageLoss));
+  const trueRanges = candles.slice(1).map((candle, index) => Math.max(
+    candle.high - candle.low,
+    Math.abs(candle.high - candles[index].close),
+    Math.abs(candle.low - candles[index].close),
+  ));
+  const atr14 = trueRanges.length >= 14
+    ? average(trueRanges.slice(-14))
+    : null;
+  const emaSeries = (period) => {
+    const multiplier = 2 / (period + 1);
+    return closes.reduce((series, close) => {
+      const previous = series.at(-1);
+      series.push(previous === undefined ? close : close * multiplier + previous * (1 - multiplier));
+      return series;
+    }, []);
   };
-  return current >= toMinutes(startText) && current <= toMinutes(endText);
+  const fastEma = emaSeries(12);
+  const slowEma = emaSeries(26);
+  const macdSeries = fastEma.map((value, index) => value - slowEma[index]);
+  const signalSeries = macdSeries.reduce((series, value) => {
+    const previous = series.at(-1);
+    series.push(previous === undefined ? value : value * (2 / 10) + previous * (8 / 10));
+    return series;
+  }, []);
+  const sma20 = sma(20);
+  const sma50 = sma(50);
+  const latest = closes.at(-1);
+  const signal = sma20 === null || sma50 === null
+    ? "neutral"
+    : latest > sma20 && latest > sma50 && sma20 > sma50
+      ? "bullish"
+      : latest < sma20 && latest < sma50 && sma20 < sma50
+        ? "bearish"
+        : "neutral";
+
+  return {
+    sma20,
+    sma50,
+    rsi14,
+    atr14,
+    macd: macdSeries.at(-1) ?? null,
+    macd_signal: signalSeries.at(-1) ?? null,
+    history_count: candles.length,
+    signal,
+  };
 }
 
-function renderScreenerConfiguration() {
-  const screener = getScreener();
-  if (!screener) return;
-  const stocks = getStocksForScreening();
-  const available = availableFields(stocks);
-  const availability = runScreener(screener, stocks);
-  const requiredFields = new Set(
-    screener.rules.flatMap((rule) =>
-      rule.compareField ? [rule.field, rule.compareField] : [rule.field],
-    ),
-  );
-  const unavailable = FIELD_DEFINITIONS
-    .filter(([field]) => requiredFields.has(field) && !available.has(field))
-    .map(([, label]) => label);
-  elements.dataWarning.classList.toggle("all-available", unavailable.length === 0);
-  elements.dataWarning.textContent = unavailable.length
-    ? `Field untuk preset ini yang tidak tersedia: ${unavailable.join(", ")}. Rule terkait dinonaktifkan otomatis; hasil hanya memakai aturan aktif.`
-    : "Field yang diperlukan preset ini tersedia dari feed saat ini.";
-  elements.presetTitle.textContent = screener.name;
-  elements.presetDescription.textContent = screener.description;
-  elements.ruleMode.textContent = screener.mode === "MIN_MATCH"
-    ? `Lolos jika minimal ${screener.minMatch} aturan terpenuhi`
-    : "Semua aturan aktif harus terpenuhi";
-  elements.timeWindow.hidden = !screener.timeWindow;
-  elements.timeWindow.textContent = screener.timeWindow
-    ? `Jam ideal ${screener.timeWindow} WIB`
-    : "";
-  elements.timeWarning.hidden = !screener.timeWindow || timeWindowIsActive(screener.timeWindow);
-  elements.timeWarning.textContent = screener.timeWindow
-    ? `Di luar jam ideal ${screener.timeWindow} WIB. Screener tetap dapat dijalankan; hasil mengikuti data yang tersedia.`
-    : "";
-  elements.rulesEditor.innerHTML = screener.rules.length
-    ? screener.rules.map((rule, index) => renderRuleEditor(rule, index, available)).join("")
-    : `<p class="empty-rules">Belum ada aturan. Tambahkan aturan untuk menyaring saham.</p>`;
-
-  const saved = state.screenResults.get(screener.id);
-  if (!saved) {
-    renderScreenerResults(availability, false);
-  } else {
-    renderScreenerResults(saved.result, true);
-  }
+function renderFlaskMarket() {
+  if (!state.candles.length) return;
+  const indicators = state.indicators || calculateIndicators(state.candles);
+  renderMarket({
+    symbol: "XAUUSD",
+    timeframe: tfAktif,
+    terminal: "Flask market feed",
+    company: "",
+    currency: "USD",
+    digits: 2,
+    point: 0.01,
+    contract_size: null,
+    as_of: state.tick?.time ?? state.candles.at(-1).time,
+    tick: state.tick ?? { bid: null, ask: null },
+    candle: state.candles.at(-1),
+    candles: state.candles,
+    indicators,
+    signal: indicators.signal,
+    positions: state.positions,
+  });
 }
 
-function renderRuleEditor(rule, index, available) {
-  const fieldOptions = FIELD_DEFINITIONS.map(([field, label]) =>
-    `<option value="${field}" ${field === rule.field ? "selected" : ""} ${!available.has(field) && field !== rule.field ? "disabled" : ""}>${escapeHtml(label)}${available.has(field) ? "" : " (tidak tersedia)"}</option>`,
-  ).join("");
-  const compareOptions = FIELD_DEFINITIONS.map(([field, label]) =>
-    `<option value="${field}" ${field === rule.compareField ? "selected" : ""} ${!available.has(field) && field !== rule.compareField ? "disabled" : ""}>${escapeHtml(label)}${available.has(field) ? "" : " (tidak tersedia)"}</option>`,
-  ).join("");
-  return `<div class="rule-row" data-rule-index="${index}">
-    <select class="rule-field" aria-label="Indikator aturan">${fieldOptions}</select>
-    <select class="rule-operator" aria-label="Operator aturan">${OPERATORS.map((operator) => `<option value="${operator}" ${rule.operator === operator ? "selected" : ""}>${operator}</option>`).join("")}</select>
-    ${rule.compareField
-      ? `<input class="rule-multiplier" type="number" step="0.01" value="${rule.multiplier}" aria-label="Pengali indikator pembanding"><span class="rule-times">x</span><select class="rule-compare" aria-label="Indikator pembanding">${compareOptions}</select>`
-      : `<input class="rule-value" type="number" step="any" value="${rule.value ?? ""}" aria-label="Nilai aturan">`}
-    <button class="toggle-compare" type="button" data-toggle-compare="${index}">${rule.compareField ? "Pakai nilai" : "Bandingkan field"}</button>
-    <button class="remove-rule" type="button" data-remove-rule="${index}" aria-label="Hapus aturan">Hapus</button>
-  </div>`;
-}
-
-function renderScreenerResults(outcome, fromSaved) {
-  const results = outcome?.[state.resultView] ?? [];
-  const colspan = 11;
-  if (outcome?.blockedReason) {
-    const message = outcome.blockedReason === "not-enough-available-rules"
-      ? `Preset memerlukan ${outcome.requiredMatches} aturan aktif, tetapi hanya ${outcome.activeRuleCount} aturan memiliki data. Ubah aturan atau periksa cakupan feed.`
-      : "Belum ada aturan aktif dengan data yang tersedia. Atur rule memakai indikator yang tersedia atau periksa feed.";
-    elements.screenerResults.innerHTML = `<tr><td colspan="${colspan}" class="empty-state">${escapeHtml(message)}</td></tr>`;
-    elements.screenStatus.textContent = outcome.disabledRules.length
-      ? `${outcome.disabledRules.length} aturan dinonaktifkan karena datanya tidak tersedia.`
-      : "";
-    return;
-  }
-
-  const sourceText = fromSaved && state.resultView === "matches" && results.length
-    ? `Hasil tersimpan · ${formatTimestamp(outcome.savedAt)}`
-    : `${formatNumber(results.length, 0)} saham ${state.resultView === "matches" ? "lolos" : "nyaris lolos"}`;
-  elements.screenStatus.textContent = [
-    sourceText,
-    outcome.disabledRules.length
-      ? `${outcome.disabledRules.length} aturan dinonaktifkan karena datanya tidak tersedia`
-      : "",
-  ].filter(Boolean).join(" · ");
-  if (!results.length) {
-    elements.screenerResults.innerHTML = `<tr><td colspan="${colspan}" class="empty-state">${state.resultView === "matches" ? "Tidak ada saham yang memenuhi aturan aktif." : "Tidak ada saham yang nyaris lolos."}</td></tr>`;
-    return;
-  }
-
-  elements.screenerResults.innerHTML = results.slice(0, 100).map((result) => {
-    const stock = result.stock;
-    const failed = result.failedRules.map(({ rule }) => describeRule(rule)).join("; ");
-    const isWatched = state.watchlist.has(stock.symbol);
-    return `<tr class="screen-result-row" data-symbol="${escapeHtml(stock.symbol)}">
-      <td><strong>${escapeHtml(stock.symbol)}</strong></td>
-      <td>${escapeHtml(stock.name ?? stock.symbol)}</td>
-      <td>${formatPrice(stock.price)}</td>
-      <td class="${stock.priceChange > 0 ? "positive" : stock.priceChange < 0 ? "negative" : ""}">${formatPercent(stock.priceChange)}</td>
-      <td>${formatNumber(stock.volume, 0)}</td>
-      <td>${formatNumber(stock.value, 0)}</td>
-      <td>${formatNumber(stock.netForeignBuySell, 0)}</td>
-      <td>${formatNumber(stock.bandarAccumDist, 0)}</td>
-      <td>${result.passedCount}/${outcome.activeRuleCount}</td>
-      <td class="failed-rules">${failed ? escapeHtml(failed) : "—"}</td>
-      <td><button class="watchlist-toggle ${isWatched ? "is-watched" : ""}" type="button" data-watch="${escapeHtml(stock.symbol)}">${isWatched ? "Tersimpan" : "Tambah"}</button></td>
-    </tr>`;
-  }).join("");
-}
-
-function describeRule(rule) {
-  const field = fieldNames.get(rule.field) ?? rule.field;
-  if (rule.compareField) {
-    const comparedField = fieldNames.get(rule.compareField) ?? rule.compareField;
-    return `${field} ${rule.operator} ${rule.multiplier}x ${comparedField}`;
-  }
-  return `${field} ${rule.operator} ${formatNumber(rule.value)}`;
-}
-
-function runSelectedScreener() {
-  const screener = getScreener();
-  const outcome = runScreener(screener, getStocksForScreening());
-  outcome.savedAt = new Date().toISOString();
-  state.screenResults.set(screener.id, { result: outcome, savedAt: outcome.savedAt });
+async function fetchTick() {
+  if (state.tickRequestInProgress) return;
+  state.tickRequestInProgress = true;
   try {
-    localStorage.setItem(
-      `analisa-invest:screener:${screener.id}`,
-      JSON.stringify({
-        result: {
-          ...outcome,
-          matches: outcome.matches.slice(0, 100),
-          nearMisses: outcome.nearMisses.slice(0, 100),
-        },
-        savedAt: outcome.savedAt,
-      }),
-    );
-  } catch (error) {
-    elements.screenStatus.textContent = `Tidak dapat menyimpan hasil di browser: ${error.message}`;
-  }
-  renderScreenerResults(outcome, false);
-}
-
-function loadSavedScreenerResults() {
-  for (const screener of state.screeners) {
-    const stored = localStorage.getItem(`analisa-invest:screener:${screener.id}`);
-    if (!stored) continue;
-    try {
-      state.screenResults.set(screener.id, JSON.parse(stored));
-    } catch {
-      elements.screenStatus.textContent = `Hasil tersimpan untuk ${screener.name} tidak valid dan diabaikan.`;
+    const response = await fetch("http://127.0.0.1:5000/api/tick", { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    if (!Number.isFinite(Number(data.bid)) || !Number.isFinite(Number(data.ask))) {
+      throw new Error("Respons Flask tick tidak memiliki bid dan ask yang valid.");
     }
-  }
-}
-
-function loadWatchlist() {
-  try {
-    const stored = JSON.parse(localStorage.getItem("analisa-invest:watchlist") ?? "[]");
-    if (Array.isArray(stored)) state.watchlist = new Set(stored.filter((item) => typeof item === "string"));
-  } catch {
-    elements.screenStatus.textContent = "Watchlist tersimpan tidak valid; daftar kosong digunakan.";
-  }
-}
-
-function toggleWatchlist(symbol) {
-  if (state.watchlist.has(symbol)) state.watchlist.delete(symbol);
-  else state.watchlist.add(symbol);
-  try {
-    localStorage.setItem("analisa-invest:watchlist", JSON.stringify([...state.watchlist]));
+    state.tick = {
+      bid: Number(data.bid),
+      ask: Number(data.ask),
+      time: timestampMilliseconds(data.time),
+    };
+    renderFlaskMarket();
+    setConnection("Terhubung ke Flask market feed. Harga tick diperbarui setiap detik.", true);
   } catch (error) {
-    elements.screenStatus.textContent = `Tidak dapat menyimpan watchlist: ${error.message}`;
+    setConnection(error.message);
+  } finally {
+    state.tickRequestInProgress = false;
   }
-  const saved = state.screenResults.get(state.selectedScreenerId);
-  if (saved) renderScreenerResults(saved.result, true);
+}
+
+async function fetchCandles() {
+  const timeframe = tfAktif;
+  const requestId = ++candleRequestId;
+  try {
+    const [candlesResponse, indicatorsResponse] = await Promise.all([
+      fetch(`http://127.0.0.1:5000/api/candles?tf=${encodeURIComponent(timeframe)}`, { cache: "no-store" }),
+      fetch(`http://127.0.0.1:5000/api/indikator?tf=${encodeURIComponent(timeframe)}`, { cache: "no-store" }),
+    ]);
+    const [rows, indicatorData] = await Promise.all([
+      candlesResponse.json(),
+      indicatorsResponse.json(),
+    ]);
+    if (requestId !== candleRequestId || timeframe !== tfAktif) return;
+    if (!candlesResponse.ok) throw new Error(rows.error || `HTTP ${candlesResponse.status}`);
+    if (!indicatorsResponse.ok) {
+      throw new Error(indicatorData.error || `HTTP ${indicatorsResponse.status}`);
+    }
+    if (!Array.isArray(rows)) {
+      throw new Error("Respons Flask candles harus berupa array.");
+    }
+    const candles = rows
+      .filter((row) => Array.isArray(row) && row.length >= 6)
+      .map(([time, open, high, low, close, volume]) => ({
+        time: timestampMilliseconds(time),
+        open: Number(open),
+        high: Number(high),
+        low: Number(low),
+        close: Number(close),
+        volume: Number(volume),
+      }))
+      .filter((candle) => Number.isFinite(candle.time)
+        && [candle.open, candle.high, candle.low, candle.close, candle.volume]
+          .every(Number.isFinite))
+      .slice(-state.bars);
+    if (!candles.length) throw new Error("data candle belum tersedia");
+    if (!indicatorData.terakhir) throw new Error("data indikator belum tersedia");
+    const latestIndicators = indicatorData.terakhir;
+    state.candles = candles;
+    state.indicators = {
+      sma20: latestIndicators.sma20,
+      sma50: latestIndicators.sma50,
+      rsi14: latestIndicators.rsi,
+      atr14: latestIndicators.atr,
+      macd: latestIndicators.macd,
+      macd_signal: latestIndicators.macd_signal,
+      history_count: candles.length,
+      signal: indicatorData.tren?.toLowerCase() || "neutral",
+    };
+    renderFlaskMarket();
+    setConnection(`Terhubung ke Flask market feed pada timeframe ${timeframe}.`, true);
+  } catch (error) {
+    if (requestId !== candleRequestId || timeframe !== tfAktif) return;
+    setConnection(error.message);
+    state.candles = [];
+    state.indicators = null;
+    elements.chart.innerHTML = `<div class="chart-empty"><p>menunggu data ${escapeHtml(timeframe)}</p><small>${escapeHtml(error.message)}</small></div>`;
+    elements.trendTitle.textContent = "Data tidak tersedia";
+    elements.trendDescription.textContent = error.message;
+    elements.trendBadge.textContent = "Terputus";
+    elements.trendBadge.className = "trend-badge neutral";
+  }
+}
+
+function renderMarket(data) {
+  const candle = data.candle;
+  const previous = data.candles.at(-2);
+  const change = previous ? candle.close - previous.close : null;
+  const changePercent = previous && previous.close
+    ? (change / previous.close) * 100
+    : null;
+  const quote = data.tick;
+  const spread = quote.bid !== null && quote.ask !== null
+    ? quote.ask - quote.bid
+    : null;
+  const digits = Number.isInteger(data.digits) ? data.digits : 2;
+
+  elements.terminalName.textContent = data.terminal || "MetaTrader 5";
+  elements.brokerName.textContent = data.company || "Terminal broker lokal";
+  elements.lastPrice.textContent = formatNumber(quote.bid ?? candle.close, digits);
+  elements.priceChange.textContent = change === null
+    ? `${formatNumber(candle.close, digits)} · harga candle terakhir`
+    : `${change >= 0 ? "+" : ""}${formatNumber(change, digits)} (${changePercent >= 0 ? "+" : ""}${formatNumber(changePercent)}%) · candle berjalan`;
+  elements.priceChange.className = `quote-change ${change > 0 ? "positive" : change < 0 ? "negative" : ""}`;
+  elements.bid.textContent = formatNumber(quote.bid, digits);
+  elements.ask.textContent = formatNumber(quote.ask, digits);
+  elements.spread.textContent = formatNumber(spread, digits);
+  elements.high.textContent = formatNumber(candle.high, digits);
+  elements.low.textContent = formatNumber(candle.low, digits);
+  elements.watchBid.textContent = formatNumber(quote.bid, digits);
+  elements.watchAsk.textContent = formatNumber(quote.ask, digits);
+  elements.watchSpread.textContent = formatNumber(spread, digits);
+  elements.watchHigh.textContent = formatNumber(candle.high, digits);
+  elements.watchLow.textContent = formatNumber(candle.low, digits);
+  elements.watchUpdated.textContent = formatTimestamp(data.as_of);
+  elements.chartSymbol.textContent = data.symbol;
+  elements.chartTimeLabel.textContent = `${data.timeframe} · ${data.currency || "Gold Spot"}`;
+  elements.footerTimeframe.textContent = data.timeframe;
+  elements.historyLabel.textContent = `${formatNumber(data.indicators.history_count, 0)} candle · ${data.timeframe}`;
+  elements.updatedAt.textContent = `Update ${formatTimestamp(data.as_of)} WIB`;
+  elements.sma20.textContent = formatNumber(data.indicators.sma20, digits);
+  elements.sma50.textContent = formatNumber(data.indicators.sma50, digits);
+  elements.rsi.textContent = formatNumber(data.indicators.rsi14);
+  elements.rsiState.textContent = data.indicators.rsi14 === null
+    ? "Belum cukup histori"
+    : data.indicators.rsi14 >= 70
+      ? "Jenuh beli"
+      : data.indicators.rsi14 <= 30
+        ? "Jenuh jual"
+        : "Momentum netral";
+  elements.atr.textContent = formatNumber(data.indicators.atr14, digits);
+  elements.macd.textContent = formatNumber(data.indicators.macd, digits);
+  elements.macdSignal.textContent = formatNumber(data.indicators.macd_signal, digits);
+  elements.digits.textContent = String(data.digits);
+  elements.point.textContent = formatNumber(data.point, Math.min(digits + 1, 8));
+  elements.contractSize.textContent = formatNumber(data.contract_size, 2);
+  elements.currency.textContent = data.currency || "—";
+  elements.trendBadge.textContent = {
+    bullish: "Bullish",
+    bearish: "Bearish",
+    neutral: "Netral",
+  }[data.signal] || "Netral";
+  elements.trendBadge.className = `trend-badge ${data.signal || "neutral"}`;
+  elements.trendTitle.textContent = {
+    bullish: "Tren naik terdeteksi",
+    bearish: "Tren turun terdeteksi",
+    neutral: "Belum ada konfirmasi tren",
+  }[data.signal] || "Belum ada konfirmasi tren";
+  elements.trendDescription.textContent = describeTrend(data);
+  document.querySelector("#legend-price").textContent =
+    `${data.symbol} ${formatNumber(candle.close, digits)}`;
+  document.querySelector("#legend-sma20").textContent =
+    formatNumber(data.indicators.sma20, digits);
+  document.querySelector("#legend-sma50").textContent =
+    formatNumber(data.indicators.sma50, digits);
+  renderChart(data.candles, data.indicators, digits, data.positions || state.positions);
+}
+
+function describeTrend(data) {
+  const { sma20, sma50, rsi14, macd, macd_signal: signal } = data.indicators;
+  if (sma20 === null || sma50 === null) {
+    return "Histori belum cukup untuk membandingkan SMA 20 dan SMA 50.";
+  }
+  const trend = data.signal === "bullish"
+    ? "Harga berada di atas SMA 20 dan SMA 50 yang mengarah naik."
+    : data.signal === "bearish"
+      ? "Harga berada di bawah SMA 20 dan SMA 50 yang mengarah turun."
+      : "SMA 20 dan SMA 50 belum mengonfirmasi tren yang searah.";
+  const momentum = rsi14 === null
+    ? "RSI belum tersedia."
+    : ` RSI 14 ${formatNumber(rsi14)}${rsi14 >= 70 ? " (zona jenuh beli)" : rsi14 <= 30 ? " (zona jenuh jual)" : ""}.`;
+  const macdText = macd === null || signal === null
+    ? " MACD belum memiliki histori cukup."
+    : macd > signal
+      ? " MACD berada di atas garis sinyal."
+      : " MACD berada di bawah garis sinyal.";
+  return `${trend}${momentum}${macdText} Gunakan ATR untuk menilai volatilitas, bukan sebagai prediksi arah.`;
+}
+
+function renderChart(candles, indicators, digits, positions = []) {
+  const visible = candles.slice(-160);
+  if (!visible.length) {
+    elements.chart.innerHTML = `<div class="chart-empty"><p>menunggu data ${escapeHtml(tfAktif)}</p></div>`;
+    return;
+  }
+  const chartPositions = positions.filter((position) =>
+    position.symbol === "XAUUSD"
+    && ["BUY", "SELL"].includes(position.side)
+    && [position.open_price, position.sl, position.tp]
+      .some((value) => Number.isFinite(Number(value)) && Number(value) > 0));
+  const levels = chartPositions.flatMap((position) =>
+    [position.open_price, position.sl, position.tp]
+      .map(Number)
+      .filter((price) => Number.isFinite(price) && price > 0));
+  const values = [
+    ...visible.flatMap((candle) => [candle.high, candle.low]),
+    ...levels,
+  ];
+  const minimum = Math.min(...values);
+  const maximum = Math.max(...values);
+  const padding = (maximum - minimum || 1) * 0.08;
+  const lower = minimum - padding;
+  const upper = maximum + padding;
+  const width = 1000;
+  const height = 360;
+  const topPadding = 20;
+  const bottomPadding = 22;
+  const priceHeight = height - topPadding - bottomPadding;
+  const xStep = width / visible.length;
+  const candleWidth = Math.max(1.5, Math.min(7, xStep * 0.58));
+  const y = (price) => topPadding + ((upper - price) / (upper - lower)) * priceHeight;
+  const candlesSvg = visible.map((candle, index) => {
+    const center = (index + 0.5) * xStep;
+    const isUp = candle.close >= candle.open;
+    const color = isUp ? "#46d6a3" : "#fa7581";
+    const bodyTop = y(Math.max(candle.open, candle.close));
+    const bodyHeight = Math.max(1, Math.abs(y(candle.open) - y(candle.close)));
+    const tooltip = `${formatTimestamp(candle.time)} WIB · O ${formatNumber(candle.open, digits)} · H ${formatNumber(candle.high, digits)} · L ${formatNumber(candle.low, digits)} · C ${formatNumber(candle.close, digits)} · Volume ${formatNumber(candle.volume, 0)}`;
+    return `<g stroke="${color}" fill="${color}">
+      <title>${escapeHtml(tooltip)}</title>
+      <line x1="${center}" x2="${center}" y1="${y(candle.high)}" y2="${y(candle.low)}" stroke-width="1"/>
+      <rect x="${center - candleWidth / 2}" y="${bodyTop}" width="${candleWidth}" height="${bodyHeight}" rx=".6"/>
+    </g>`;
+  }).join("");
+  const makeAverageLine = (period, color) => {
+    if (candles.length < period) return "";
+    const points = visible.map((_, index) => {
+      const globalIndex = candles.length - visible.length + index;
+      if (globalIndex < period - 1) return null;
+      const average = candles.slice(globalIndex - period + 1, globalIndex + 1)
+        .reduce((sum, candle) => sum + candle.close, 0) / period;
+      return `${(index + 0.5) * xStep},${y(average)}`;
+    }).filter(Boolean);
+    return `<polyline points="${points.join(" ")}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+  };
+  const grid = [0, 1, 2, 3, 4].map((index) => {
+    const level = upper - ((upper - lower) * index) / 4;
+    const gridY = topPadding + (priceHeight * index) / 4;
+    return `<g><line x1="0" x2="${width}" y1="${gridY}" y2="${gridY}" stroke="#273646" stroke-width="1" vector-effect="non-scaling-stroke"/><text x="${width - 6}" y="${gridY - 5}" fill="#8798a7" text-anchor="end" font-size="12">${formatNumber(level, digits)}</text></g>`;
+  }).join("");
+  const maxVolume = Math.max(...visible.map((item) => item.volume), 1);
+  const volumeBars = visible.map((candle, index) => {
+    const barHeight = (candle.volume / maxVolume) * 42;
+    const color = candle.close >= candle.open ? "#46d6a355" : "#fa758155";
+    return `<rect x="${(index + 0.5) * xStep - candleWidth / 2}" y="${height - barHeight}" width="${candleWidth}" height="${barHeight}" fill="${color}"/>`;
+  }).join("");
+  const positionLines = chartPositions.flatMap((position) => {
+    const side = position.side;
+    const lineLevels = [
+      { name: "OPEN", price: Number(position.open_price), color: "#63c7ff" },
+      { name: "SL", price: Number(position.sl), color: "#fa7581" },
+      { name: "TP", price: Number(position.tp), color: "#46d6a3" },
+    ].filter((level) => Number.isFinite(level.price) && level.price > 0);
+    return lineLevels.map((level) => {
+      const levelY = y(level.price);
+      const label = `${side} ${level.name} ${formatNumber(level.price, digits)}`;
+      return `<g class="position-level">
+        <title>${escapeHtml(label)}</title>
+        <line x1="0" x2="${width}" y1="${levelY}" y2="${levelY}" stroke="${level.color}" stroke-width="1.5" stroke-dasharray="7 4" vector-effect="non-scaling-stroke"/>
+        <rect x="806" y="${levelY - 10}" width="188" height="18" rx="3" fill="#101925" fill-opacity=".92"/>
+        <text x="988" y="${levelY + 3.5}" fill="${level.color}" text-anchor="end" font-size="12" font-weight="700">${escapeHtml(label)}</text>
+      </g>`;
+    });
+  }).join("");
+  const timestamps = [visible[0], visible[Math.floor(visible.length / 2)], visible.at(-1)]
+    .map((candle) => {
+      const date = new Date(candle.time);
+      return Number.isNaN(date.getTime())
+        ? "—"
+        : new Intl.DateTimeFormat("id-ID", {
+            day: "2-digit",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+            timeZone: "Asia/Jakarta",
+          }).format(date);
+    });
+
+  elements.chart.innerHTML = `<svg class="mt5-chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Grafik candlestick XAUUSD">
+    ${grid}
+    ${volumeBars}
+    ${candlesSvg}
+    ${makeAverageLine(20, "#e8b44c")}
+    ${makeAverageLine(50, "#8e83e8")}
+    ${positionLines}
+  </svg>
+  <div class="chart-time-axis"><span>${escapeHtml(timestamps[0])}</span><span>${escapeHtml(timestamps[1])}</span><span>${escapeHtml(timestamps[2])}</span></div>`;
 }
 
 function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (character) => {
-    const entities = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    };
-    return entities[character];
-  });
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character]);
 }
 
-function indicatorCard(label, value, suffix = "") {
-  const formatted = value === null || value === undefined ? "—" : formatNumber(value);
-  return `<div class="indicator-card"><span>${label}</span><strong>${formatted}${value === null || value === undefined ? "" : suffix}</strong></div>`;
-}
-
-function renderChart(candles) {
-  const values = candles.map((candle) => candle.close);
-  const minimum = Math.min(...values);
-  const maximum = Math.max(...values);
-  const range = maximum - minimum || 1;
-  const points = values
-    .map((value, index) => {
-      const x = (index / Math.max(values.length - 1, 1)) * 100;
-      const y = 92 - ((value - minimum) / range) * 82;
-      return `${x},${y}`;
-    })
-    .join(" ");
-  return `<svg class="price-chart" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Grafik harga penutupan historis">
-    <defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#46d6a3" stop-opacity=".24"/><stop offset="100%" stop-color="#46d6a3" stop-opacity="0"/></linearGradient></defs>
-    <polygon points="0,100 ${points} 100,100" fill="url(#chart-fill)"/>
-    <polyline points="${points}" fill="none" stroke="#46d6a3" stroke-width="1.2" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`;
-}
-
-async function selectStock(symbol) {
-  state.selectedSymbol = symbol;
-  renderStocks();
-  elements.detail.innerHTML = `<div class="loading-detail"><span class="spinner"></span><p>Mengambil profil dan histori ${escapeHtml(symbol)}…</p></div>`;
+function formatMoney(value, currency) {
   try {
-    const data = await fetchJson(`/api/analysis?symbol=${encodeURIComponent(symbol)}`);
-    renderAnalysis(data);
+    return new Intl.NumberFormat("id-ID", {
+      style: "currency",
+      currency: /^[A-Z]{3}$/.test(currency) ? currency : "USD",
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `${formatNumber(value)} ${escapeHtml(currency || "USD")}`;
+  }
+}
+
+function renderPortfolio(data) {
+  const currency = data.currency || "USD";
+  elements.portfolioBalance.textContent = formatMoney(data.balance, currency);
+  elements.portfolioEquity.textContent = formatMoney(data.equity, currency);
+  elements.portfolioMargin.textContent = formatMoney(data.margin, currency);
+  elements.portfolioFreeMargin.textContent = formatMoney(data.free_margin, currency);
+  elements.portfolioConnection.textContent = "Akun demo terhubung";
+  elements.portfolioConnection.className = "portfolio-state online";
+  const positions = Array.isArray(data.positions) ? data.positions : [];
+  state.positions = positions;
+  renderFlaskMarket();
+  elements.positionsCount.textContent = `${positions.length} posisi`;
+  elements.portfolioPositions.innerHTML = positions.length
+    ? positions.map((position) => {
+      const profit = Number(position.profit);
+      const profitClass = profit > 0 ? "position-profit" : profit < 0 ? "position-loss" : "";
+      const stop = Number(position.sl) > 0 ? formatNumber(position.sl) : "—";
+      const target = Number(position.tp) > 0 ? formatNumber(position.tp) : "—";
+      return `<tr>
+        <td>${escapeHtml(position.symbol)}</td>
+        <td>${escapeHtml(position.side)}</td>
+        <td>${formatNumber(position.volume, 2)}</td>
+        <td>${formatNumber(position.open_price)}</td>
+        <td>${stop} / ${target}</td>
+        <td class="${profitClass}">${formatMoney(profit, currency)}</td>
+      </tr>`;
+    }).join("")
+    : '<tr><td colspan="6">Tidak ada posisi terbuka.</td></tr>';
+}
+
+function updateBotControls(data) {
+  state.portfolioConnected = data.demo_connected === true && data.is_demo === true;
+  state.botEnabled = data.enabled === true;
+  state.botApplied = data.applied === true;
+  elements.botToggle.disabled = !state.portfolioConnected || state.botRequestInProgress;
+  elements.botToggle.textContent = !state.portfolioConnected
+    ? "Menunggu koneksi akun demo"
+    : state.botEnabled
+      ? "Nonaktifkan bot"
+      : "Aktifkan bot demo";
+  elements.botToggle.classList.toggle("is-active", state.botEnabled);
+  elements.botStatus.className = `portfolio-state ${
+    state.botEnabled && state.botApplied ? "online" : state.botEnabled ? "" : "offline"
+  }`;
+  elements.botStatus.textContent = !state.portfolioConnected
+    ? "Menunggu EA"
+    : state.botEnabled && state.botApplied
+      ? "Aktif di EA"
+      : state.botEnabled
+        ? "Menunggu EA"
+        : state.botApplied
+          ? "Menunggu nonaktif"
+          : "Nonaktif";
+  if (!state.portfolioConnected) {
+    elements.botMessage.textContent = "Portofolio demo belum tersambung; bot tidak dapat diaktifkan.";
+  } else if (state.botEnabled && state.botApplied) {
+    elements.botMessage.textContent = "EA demo mengonfirmasi bot aktif. Periksa tab Experts di MT5.";
+  } else if (state.botEnabled) {
+    elements.botMessage.textContent = "Perintah aktif dikirim; menunggu konfirmasi dari EA demo.";
+  } else if (state.botApplied) {
+    elements.botMessage.textContent = "Menunggu EA demo menerapkan perintah nonaktif.";
+  } else {
+    elements.botMessage.textContent = "Bot nonaktif; EA tidak akan membuka posisi baru.";
+  }
+}
+
+async function fetchPortfolio() {
+  try {
+    const response = await fetch("http://127.0.0.1:5000/api/portfolio", { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    renderPortfolio(data);
   } catch (error) {
-    elements.detail.innerHTML = `<div class="error-card"><p class="eyebrow">ANALISA TIDAK TERSEDIA</p><h2>${escapeHtml(symbol)}</h2><p>${escapeHtml(error.message)}</p><button class="secondary-button" id="retry-analysis">Coba lagi</button></div>`;
-    document.querySelector("#retry-analysis").addEventListener("click", () => selectStock(symbol));
+    state.portfolioConnected = false;
+    state.positions = [];
+    renderFlaskMarket();
+    elements.portfolioConnection.textContent = "EA demo terputus";
+    elements.portfolioConnection.className = "portfolio-state offline";
+    elements.portfolioBalance.textContent = "—";
+    elements.portfolioEquity.textContent = "—";
+    elements.portfolioMargin.textContent = "—";
+    elements.portfolioFreeMargin.textContent = "—";
+    elements.positionsCount.textContent = "—";
+    elements.portfolioPositions.innerHTML =
+      `<tr><td colspan="6">${escapeHtml(error.message)}</td></tr>`;
   }
 }
 
-function renderAnalysis(data) {
-  const quote = state.prices.get(data.symbol);
-  const indicators = data.indicators;
-  const signalText = {
-    bullish: "Teknikal positif",
-    watch: "Perlu konfirmasi",
-    caution: "Waspada",
-  }[data.signal] || "Belum cukup data";
-  const signalClass = data.signal || "watch";
-  elements.detail.innerHTML = `<div class="analysis-content">
-    <div class="analysis-topline"><span class="eyebrow">RINGKASAN EMITEN</span><span class="signal-badge ${signalClass}">${signalText}</span></div>
-    <h2>${escapeHtml(data.symbol)}</h2>
-    <p class="detail-name">${escapeHtml(data.name)}${data.sector ? ` · ${escapeHtml(data.sector)}` : ""}</p>
-    <div class="detail-price">${formatPrice(quote?.price ?? data.candles.at(-1)?.close)} <span class="${quote?.change_pct > 0 ? "positive" : quote?.change_pct < 0 ? "negative" : ""}">${formatPercent(quote?.change_pct)}</span></div>
-    ${renderChart(data.candles)}
-    <div class="chart-caption"><span>${escapeHtml(String(data.candles[0]?.date || "Awal histori"))}</span><span>Penutupan historis</span><span>${escapeHtml(String(data.candles.at(-1)?.date || "Terbaru"))}</span></div>
-    <div class="section-title"><h3>Indikator teknikal</h3><span>${formatNumber(indicators.history_count, 0)} titik histori</span></div>
-    <div class="indicator-grid">
-      ${indicatorCard("SMA 20", indicators.sma20)}
-      ${indicatorCard("SMA 50", indicators.sma50)}
-      ${indicatorCard("RSI 14", indicators.rsi14)}
-      ${indicatorCard("MACD", indicators.macd)}
-      ${indicatorCard("Garis sinyal", indicators.macd_signal)}
-      ${indicatorCard("Volatilitas tahunan", indicators.volatility_annual_pct, "%")}
-    </div>
-    <div class="insight-card"><span class="insight-mark">✳</span><div><strong>Asisten analisa teknikal</strong><p>${escapeHtml(data.summary)}</p><small>Sinyal berbasis aturan indikator historis, bukan rekomendasi beli atau jual.</small></div></div>
-    <p class="analysis-time">Analisa dihitung ${formatTimestamp(data.as_of)} WIB. Harga terkini mengikuti feed GoAPI.</p>
-  </div>`;
+async function fetchBotStatus() {
+  try {
+    const response = await fetch("http://127.0.0.1:5000/api/bot", { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    updateBotControls(data);
+  } catch (error) {
+    state.portfolioConnected = false;
+    elements.botToggle.disabled = true;
+    elements.botToggle.textContent = "Kontrol bot tidak tersedia";
+    elements.botStatus.textContent = "Terputus";
+    elements.botStatus.className = "portfolio-state offline";
+    elements.botMessage.textContent = error.message;
+  }
 }
 
-function showError(message) {
-  elements.stocksBody.innerHTML = `<tr><td colspan="5" class="empty-state error-text">${escapeHtml(message)}</td></tr>`;
-  elements.resultsLabel.textContent = "Data belum tersedia";
-}
-
-document.querySelectorAll(".tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((item) => {
-      item.classList.remove("active");
-      item.setAttribute("aria-selected", "false");
+async function toggleBot() {
+  if (!state.portfolioConnected || state.botRequestInProgress) return;
+  state.botRequestInProgress = true;
+  elements.botToggle.disabled = true;
+  try {
+    const response = await fetch("http://127.0.0.1:5000/api/bot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: !state.botEnabled }),
     });
-    tab.classList.add("active");
-    tab.setAttribute("aria-selected", "true");
-    state.view = tab.dataset.view;
-    state.visibleCount = 50;
-    renderStocks();
-    if (state.view === "screener") renderScreenerConfiguration();
-  });
-});
-
-for (const screener of state.screeners) {
-  const option = document.createElement("option");
-  option.value = screener.id;
-  option.textContent = screener.name;
-  elements.presetSelect.append(option);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    updateBotControls(data);
+  } catch (error) {
+    elements.botMessage.textContent = error.message;
+  } finally {
+    state.botRequestInProgress = false;
+    fetchBotStatus();
+  }
 }
 
-elements.presetSelect.addEventListener("change", () => {
-  state.selectedScreenerId = elements.presetSelect.value;
-  state.resultView = "matches";
-  document.querySelectorAll(".result-tab").forEach((tab) => {
-    const selected = tab.dataset.resultView === state.resultView;
-    tab.classList.toggle("active", selected);
-    tab.setAttribute("aria-selected", String(selected));
-  });
-  renderScreenerConfiguration();
-});
-
-elements.rulesEditor.addEventListener("change", (event) => {
-  const row = event.target.closest("[data-rule-index]");
-  if (!row) return;
-  const rule = getScreener().rules[Number(row.dataset.ruleIndex)];
-  if (event.target.matches(".rule-field")) rule.field = event.target.value;
-  if (event.target.matches(".rule-operator")) rule.operator = event.target.value;
-  if (event.target.matches(".rule-value")) rule.value = Number(event.target.value);
-  if (event.target.matches(".rule-multiplier")) rule.multiplier = Number(event.target.value);
-  if (event.target.matches(".rule-compare")) rule.compareField = event.target.value;
-  renderScreenerConfiguration();
-});
-
-elements.rulesEditor.addEventListener("click", (event) => {
-  const remove = event.target.closest("[data-remove-rule]");
-  const toggle = event.target.closest("[data-toggle-compare]");
-  const screener = getScreener();
-  if (remove) {
-    screener.rules.splice(Number(remove.dataset.removeRule), 1);
-    renderScreenerConfiguration();
-  }
-  if (toggle) {
-    const rule = screener.rules[Number(toggle.dataset.toggleCompare)];
-    if (rule.compareField) {
-      rule.value = 1;
-      rule.compareField = null;
-      rule.multiplier = 1;
-    } else {
-      rule.compareField = "price";
-      rule.multiplier = 1;
-    }
-    renderScreenerConfiguration();
-  }
-});
-
-document.querySelector("#add-rule").addEventListener("click", () => {
-  const screener = getScreener();
-  screener.rules.push({
-    id: `custom-${Date.now()}`,
-    field: "priceChange",
-    operator: ">=",
-    value: 0,
-    compareField: null,
-    multiplier: 1,
-    editable: true,
-  });
-  renderScreenerConfiguration();
-});
-
-document.querySelector("#run-screener").addEventListener("click", runSelectedScreener);
-
-document.querySelectorAll(".result-tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    state.resultView = tab.dataset.resultView;
-    document.querySelectorAll(".result-tab").forEach((item) => {
-      const selected = item === tab;
-      item.classList.toggle("active", selected);
-      item.setAttribute("aria-selected", String(selected));
+document.querySelectorAll("[data-timeframe]").forEach((button) => {
+  button.addEventListener("click", () => {
+    tfAktif = button.dataset.timeframe;
+    elements.footerTimeframe.textContent = tfAktif;
+    document.querySelectorAll("[data-timeframe]").forEach((item) => {
+      item.classList.toggle("active", item === button);
     });
-    const saved = state.screenResults.get(state.selectedScreenerId);
-    if (saved) renderScreenerResults(saved.result, true);
+    state.candles = [];
+    state.indicators = null;
+    elements.chart.innerHTML = `<div class="chart-empty"><p>menunggu data ${escapeHtml(tfAktif)}</p></div>`;
+    fetchCandles();
   });
 });
 
-elements.screenerResults.addEventListener("click", (event) => {
-  const watchButton = event.target.closest("[data-watch]");
-  if (watchButton) {
-    event.stopPropagation();
-    toggleWatchlist(watchButton.dataset.watch);
-    return;
-  }
-  const row = event.target.closest("[data-symbol]");
-  if (row) selectStock(row.dataset.symbol);
-});
-
-elements.search.addEventListener("input", () => {
-  state.query = elements.search.value;
-  state.visibleCount = 50;
-  renderStocks();
-});
-
-elements.stocksBody.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-open]");
-  const row = event.target.closest("[data-symbol]");
-  const symbol = button?.dataset.open || row?.dataset.symbol;
-  if (symbol) selectStock(symbol);
-});
-
-elements.loadMore.addEventListener("click", () => {
-  state.visibleCount += 50;
-  renderStocks();
-});
+function refreshMarket() {
+  fetchTick();
+  fetchCandles();
+}
 
 document.querySelector("#refresh-button").addEventListener("click", refreshMarket);
-loadSavedScreenerResults();
-loadWatchlist();
-renderScreenerConfiguration();
+document.querySelector("#chart-refresh").addEventListener("click", refreshMarket);
+elements.botToggle.addEventListener("click", toggleBot);
+
 refreshMarket();
-window.setInterval(refreshMarket, 60_000);
+fetchPortfolio();
+fetchBotStatus();
+window.setInterval(fetchTick, 1_000);
+window.setInterval(fetchCandles, 5_000);
+window.setInterval(fetchPortfolio, 5_000);
+window.setInterval(fetchBotStatus, 5_000);
