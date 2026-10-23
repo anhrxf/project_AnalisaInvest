@@ -44,9 +44,26 @@ EA `mt5\EksekusiXau.mq5` menempatkan order hanya jika terminal melaporkan akun d
 2. Pastikan `mt5\kirimXau.mq5` tetap berjalan dan mengirim candle serta tick ke Flask. Jalankan EA pengirim dan `EksekusiXau` pada chart terpisah untuk simbol yang sama.
 3. Salin `mt5\EksekusiXau.mq5` ke `MQL5\Experts`, buka di MetaEditor, lalu compile dengan F7.
 4. Pada **Tools > Options > Expert Advisors**, izinkan WebRequest untuk `http://127.0.0.1:5000`.
-5. Login ke akun demo MT5, pasang `EksekusiXau` pada chart simbol yang sesuai, dan cek tab **Experts**. Pengaturan default menggunakan H1, risiko 0,25% per transaksi, SL berbasis ATR, target 2R, maksimal tiga transaksi sehari, dan berhenti pada batas rugi/drawdown.
+5. Login ke akun demo MT5, pasang `EksekusiXau` pada chart simbol yang sesuai, dan cek tab **Experts**. Mode awal dapat ditentukan dari input `ModeTrading`; setelah portofolio terhubung, mode Scalping, Day Trade, dan Swing juga dapat dipilih dari dashboard. Mode pilihan berlaku untuk entry berikutnya; posisi terbuka tetap menggunakan aturan saat entry.
 
-Dashboard portofolio menerima saldo, ekuitas, margin, dan posisi dari EA eksekusi. Tombol **Aktifkan bot demo** hanya tersedia saat feed akun demo tersambung; status aktif menunggu konfirmasi dari EA. Bot dimulai nonaktif setelah Flask dimulai ulang. Tombol nonaktif mencegah entry baru, tetapi tidak menutup posisi yang sudah terbuka; SL/TP tetap dikelola MT5.
+Preset strategi:
+
+| Mode | Timeframe sinyal | SL awal | TP | Breakeven aktif | Trailing aktif | Jarak trailing |
+|---|---:|---:|---:|---:|---:|---:|
+| Scalping | M15 | 1,0×ATR | 1,5R | +0,5R | +1R | 0,5×ATR |
+| Day Trade | H1 | 1,5×ATR | 2R | +0,75R | +1R | 0,75×ATR |
+| Swing | H4 | 2,0×ATR | 3R | +1R | +1,5R | 1,5×ATR |
+
+Semua mode menggunakan risiko target 0,25% per transaksi, batas rugi harian 1%, maksimal 3 rugi beruntun, dan batas drawdown 5%. Jam trading dan penutupan terjadwal mengikuti waktu server broker. Sinyal baru ditolak jika harga candle tertutup berjarak lebih dari 3 ATR dari SMA50, agar bot tidak mengejar pergerakan yang sudah terlalu jauh. Saat breakeven/trailing aktif, EA hanya mengetatkan SL; TP tidak digeser. Jarak trailing menggunakan ATR saat posisi dibuka, dan nama mode serta ATR posisi disimpan pada Global Variables MT5 agar aturan posisi tetap berlaku setelah EA restart atau input mode diubah. Ukuran lot dihitung dari estimasi rugi `OrderCalcProfit` broker untuk jarak entry-ke-SL, menggunakan saldo akun, lalu dibulatkan ke bawah sesuai langkah volume broker. EA mengecek lagi estimasi rugi lot hasil akhir dan membatalkan order jika hasilnya melebihi 1,5× target risiko atau perhitungan broker gagal. Risiko aktual dapat bertambah akibat slippage, gap harga, swap, atau komisi; SL bukan jaminan harga eksekusi.
+
+Dashboard portofolio menerima saldo, ekuitas, margin, ukuran kontrak, dan posisi dari EA eksekusi. Tombol **Aktifkan bot demo** dan pilihan mode hanya tersedia saat feed akun demo tersambung; status aktif menunggu konfirmasi mode dari EA. Bot dimulai nonaktif setelah Flask dimulai ulang. Tombol nonaktif mencegah entry baru, tetapi posisi yang sudah terbuka tetap dikelola oleh TP, SL, breakeven, dan trailing preset saat entry.
+
+Uji API setelah Flask berjalan dan data candle dari EA tersedia:
+
+- Buka `http://127.0.0.1:5000/api/preset?mode=scalping`; respons JSON memuat preset Scalping dan batas global. Gunakan `daytrade` atau `swing` untuk preset lain.
+- Buka `http://127.0.0.1:5000/api/bandingkan`; hasil membandingkan ketiga preset dan menampilkan peringatan sampel kecil bila transaksi kurang dari 100.
+- Untuk simulasi satu mode, gunakan `http://127.0.0.1:5000/api/backtest_v2?mode=daytrade`.
+- Endpoint preset/sinyal menolak mode yang tidak dikenal dengan HTTP 400. Backtest memerlukan histori candle yang cukup untuk timeframe masing-masing mode.
 
 EA ini tidak mengganti atau mengubah EA pengirim data. Ia tidak memiliki mode live: pemeriksaan akun demo dilakukan saat inisialisasi dan setiap timer. Jangan mengubah pemeriksaan tersebut untuk menjalankannya di akun real.
 
@@ -60,4 +77,4 @@ EA ini tidak mengganti atau mengubah EA pengirim data. Ia tidak memiliki mode li
 
 Harga, timezone, spread, contract size, dan ketersediaan histori mengikuti broker/terminal. Aplikasi tidak menjamin harga atau hasil transaksi. XAUUSD berisiko tinggi; gunakan akun demo untuk pengujian dan periksa spesifikasi kontrak broker.
 
-Jalankan tes Node.js dengan `npm test` dan tes endpoint Flask dengan `python test\test_portfolio_api.py`.
+Jalankan tes Node.js dengan `npm test` dan seluruh tes Flask dengan `python -m unittest discover -s test`.

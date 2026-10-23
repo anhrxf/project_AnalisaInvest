@@ -4,26 +4,56 @@
 
 #include <Trade/Trade.mqh>
 
+enum ENUM_MODE
+{
+   MODE_SCALPING,
+   MODE_DAYTRADE,
+   MODE_SWING
+};
+
+input ENUM_MODE ModeTrading = MODE_DAYTRADE;
 input string Sym = "XAUUSD";
-input string TFSinyal = "H1";
-input string URLSinyal = "http://127.0.0.1:5000/api/sinyal?tf=H1";
 input ulong MagicNumber = 26102301;
 input double RisikoPersen = 0.25;
 input double MaksRugiHarianPersen = 1.0;
-input int MaksTransaksiHarian = 3;
 input int MaksRugiBeruntun = 3;
 input double MaksDrawdownPersen = 5.0;
-input double SLxATR = 1.5;
-input double RR = 2.0;
-input double SpreadMaks = 0.60;
 input int Deviation = 20;
-input string JamServerDihindari = "23,0";
 input int PollDetik = 5;
 
 CTrade trade;
 string global_prefix;
 bool previous_bot_state = false;
 bool bot_state_initialized = false;
+string active_mode = "daytrade";
+int active_mode_id = MODE_DAYTRADE;
+string signal_timeframe = "";
+int signal_timeframe_seconds = 0;
+int minimum_score = 0;
+double sl_atr = 0.0;
+double risk_reward = 0.0;
+double breakeven_r = 0.0;
+double trailing_start_r = 0.0;
+double trailing_atr = 0.0;
+int max_transactions_daily = 0;
+double max_spread_atr_percent = 0.0;
+int trading_hour_start = 0;
+int trading_hour_end = 0;
+int max_hold_candles = 0;
+int close_all_hour = 0;
+int close_friday_hour = 0;
+double effective_risk_percent = 0.0;
+double effective_daily_loss_percent = 0.0;
+double effective_drawdown_percent = 0.0;
+int effective_consecutive_losses = 0;
+double pending_atr = 0.0;
+double pending_breakeven_r = 0.0;
+double pending_trailing_start_r = 0.0;
+double pending_trailing_atr = 0.0;
+int pending_mode_id = 0;
+int pending_max_hold_candles = 0;
+int pending_timeframe_seconds = 0;
+double pending_entry_spread = 0.0;
 
 string Trimmed(string value)
 {
@@ -81,30 +111,215 @@ bool JsonNumber(string json, string key, double &value)
    return MathIsValidNumber(value);
 }
 
+double AmbilAngka(string json, string key)
+{
+   double value = 0.0;
+   if(!JsonNumber(json, key, value))
+      return EMPTY_VALUE;
+   return value;
+}
+
+string ModeName(ENUM_MODE mode)
+{
+   if(mode == MODE_SCALPING) return "scalping";
+   if(mode == MODE_DAYTRADE) return "daytrade";
+   if(mode == MODE_SWING) return "swing";
+   return "";
+}
+
+int ModeId(string mode)
+{
+   if(mode == "scalping") return MODE_SCALPING;
+   if(mode == "daytrade") return MODE_DAYTRADE;
+   if(mode == "swing") return MODE_SWING;
+   return -1;
+}
+
+ENUM_TIMEFRAMES TimeframeValue(string timeframe)
+{
+   if(timeframe == "M1") return PERIOD_M1;
+   if(timeframe == "M5") return PERIOD_M5;
+   if(timeframe == "M15") return PERIOD_M15;
+   if(timeframe == "M30") return PERIOD_M30;
+   if(timeframe == "H1") return PERIOD_H1;
+   if(timeframe == "H4") return PERIOD_H4;
+   if(timeframe == "D1") return PERIOD_D1;
+   return PERIOD_CURRENT;
+}
+
+ENUM_TIMEFRAMES TimeframeBySeconds(int seconds)
+{
+   if(seconds == 60) return PERIOD_M1;
+   if(seconds == 300) return PERIOD_M5;
+   if(seconds == 900) return PERIOD_M15;
+   if(seconds == 1800) return PERIOD_M30;
+   if(seconds == 3600) return PERIOD_H1;
+   if(seconds == 14400) return PERIOD_H4;
+   if(seconds == 86400) return PERIOD_D1;
+   return PERIOD_CURRENT;
+}
+
+string PresetUrl()
+{
+   return "http://127.0.0.1:5000/api/preset?mode=" + active_mode;
+}
+
 string SignalUrl()
 {
-   int position = StringFind(URLSinyal, "tf=");
-   if(position < 0)
-      return URLSinyal + (StringFind(URLSinyal, "?") < 0 ? "?" : "&") + "tf=" + TFSinyal;
+   return "http://127.0.0.1:5000/api/sinyal?mode=" + active_mode;
+}
 
-   int value_start = position + 3;
-   int next_parameter = StringFind(URLSinyal, "&", value_start);
-   if(next_parameter < 0)
-      return StringSubstr(URLSinyal, 0, value_start) + TFSinyal;
-   return StringSubstr(URLSinyal, 0, value_start) + TFSinyal +
-          StringSubstr(URLSinyal, next_parameter);
+bool ReadPresetValue(string json, string key, double &value)
+{
+   value = AmbilAngka(json, key);
+   if(value == EMPTY_VALUE)
+   {
+      PrintFormat("EA gagal dimulai: field preset '%s' hilang atau bukan angka.", key);
+      return false;
+   }
+   return true;
+}
+
+bool LoadPreset()
+{
+   char request[];
+   char response[];
+   string response_headers;
+   ResetLastError();
+   int status = WebRequest("GET", PresetUrl(), "", 5000,
+                           request, response, response_headers);
+   if(status != 200)
+   {
+      PrintFormat("EA gagal dimulai: preset Flask tidak terjangkau, HTTP=%d, error=%d.",
+                  status, GetLastError());
+      return false;
+   }
+
+   string json = CharArrayToString(response, 0, -1, CP_UTF8);
+   if(JsonField(json, "mode") != active_mode)
+   {
+      Print("EA gagal dimulai: mode pada respons preset tidak sesuai.");
+      return false;
+   }
+   signal_timeframe = JsonField(json, "tf");
+   ENUM_TIMEFRAMES period = TimeframeValue(signal_timeframe);
+   if(period == PERIOD_CURRENT)
+   {
+      Print("EA gagal dimulai: timeframe preset tidak dikenal.");
+      return false;
+   }
+   signal_timeframe_seconds = PeriodSeconds(period);
+   if(signal_timeframe_seconds <= 0)
+   {
+      Print("EA gagal dimulai: durasi timeframe preset tidak valid.");
+      return false;
+   }
+
+   double server_risk = 0.0;
+   double server_daily_loss = 0.0;
+   double server_consecutive_losses = 0.0;
+   double server_drawdown = 0.0;
+   double number = 0.0;
+   if(!ReadPresetValue(json, "min_skor", number)) return false;
+   minimum_score = (int)number;
+   if(!ReadPresetValue(json, "sl_atr", sl_atr)) return false;
+   if(!ReadPresetValue(json, "rr", risk_reward)) return false;
+   if(!ReadPresetValue(json, "breakeven_R", breakeven_r)) return false;
+   if(!ReadPresetValue(json, "trailing_mulai_R", trailing_start_r)) return false;
+   if(!ReadPresetValue(json, "trailing_atr", trailing_atr)) return false;
+   if(!ReadPresetValue(json, "maks_transaksi_harian", number)) return false;
+   max_transactions_daily = (int)number;
+   if(!ReadPresetValue(json, "spread_maks_atr_persen", max_spread_atr_percent)) return false;
+   if(!ReadPresetValue(json, "jam_mulai", number)) return false;
+   trading_hour_start = (int)number;
+   if(!ReadPresetValue(json, "jam_akhir", number)) return false;
+   trading_hour_end = (int)number;
+   if(!ReadPresetValue(json, "maks_tahan_candle", number)) return false;
+   max_hold_candles = (int)number;
+   if(!ReadPresetValue(json, "tutup_semua_jam", number)) return false;
+   close_all_hour = (int)number;
+   if(!ReadPresetValue(json, "tutup_jumat_jam", number)) return false;
+   close_friday_hour = (int)number;
+   if(!ReadPresetValue(json, "risiko_persen", server_risk)) return false;
+   if(!ReadPresetValue(json, "maks_rugi_harian_persen", server_daily_loss)) return false;
+   if(!ReadPresetValue(json, "maks_rugi_beruntun", server_consecutive_losses)) return false;
+   if(!ReadPresetValue(json, "maks_drawdown_persen", server_drawdown)) return false;
+
+   if(RisikoPersen <= 0.0 || RisikoPersen > 0.5 ||
+      server_risk <= 0.0 || server_risk > 0.5)
+   {
+      Print("EA gagal dimulai: risiko_persen harus > 0 dan tidak boleh melebihi 0.5%.");
+      return false;
+   }
+   if(sl_atr < 0.5 || sl_atr > 3.0)
+   {
+      Print("EA gagal dimulai: sl_atr harus berada pada rentang 0.5 sampai 3.0.");
+      return false;
+   }
+   if(risk_reward < 1.0 || risk_reward > 4.0)
+   {
+      Print("EA gagal dimulai: rr harus berada pada rentang 1.0 sampai 4.0.");
+      return false;
+   }
+   if(MaksRugiHarianPersen <= 0.0 || MaksRugiHarianPersen > 2.0 ||
+      server_daily_loss <= 0.0 || server_daily_loss > 2.0)
+   {
+      Print("EA gagal dimulai: maks_rugi_harian_persen harus > 0 dan tidak boleh melebihi 2%.");
+      return false;
+   }
+   if(MaksDrawdownPersen <= 0.0 || MaksDrawdownPersen > 10.0 ||
+      server_drawdown <= 0.0 || server_drawdown > 10.0)
+   {
+      Print("EA gagal dimulai: maks_drawdown_persen harus > 0 dan tidak boleh melebihi 10%.");
+      return false;
+   }
+   if(server_consecutive_losses < 1.0 || MaksRugiBeruntun < 1)
+   {
+      Print("EA gagal dimulai: batas rugi beruntun tidak valid.");
+      return false;
+   }
+   if(minimum_score < 1 || minimum_score > 4 ||
+      risk_reward <= trailing_start_r || breakeven_r <= 0.0 ||
+      trailing_start_r <= 0.0 || trailing_atr <= 0.0 ||
+      max_transactions_daily < 1 || max_spread_atr_percent <= 0.0 ||
+      trading_hour_start < 0 || trading_hour_start > 23 ||
+      trading_hour_end < 0 || trading_hour_end > 23 ||
+      trading_hour_start >= trading_hour_end ||
+      max_hold_candles < 0 || close_all_hour < 0 || close_all_hour > 23 ||
+      close_friday_hour < 0 || close_friday_hour > 23)
+   {
+      Print("EA gagal dimulai: nilai aturan preset di luar rentang yang valid.");
+      return false;
+   }
+
+   effective_risk_percent = MathMin(RisikoPersen, server_risk);
+   effective_daily_loss_percent = MathMin(MaksRugiHarianPersen, server_daily_loss);
+   effective_drawdown_percent = MathMin(MaksDrawdownPersen, server_drawdown);
+   effective_consecutive_losses =
+      (int)MathMin((double)MaksRugiBeruntun, server_consecutive_losses);
+   active_mode_id = ModeId(active_mode);
+   if(active_mode_id < 0)
+   {
+      Print("EA gagal dimulai: mode aktif tidak valid.");
+      return false;
+   }
+   PrintFormat("Preset %s aktif: TF=%s, min_skor=%d, SL=%.2fxATR, RR=%.2f, "
+               "BE=%.2fR, trailing=%.2fR/%.2fxATR, maks_transaksi=%d, "
+               "spread_maks=%.2f%%ATR, jam=%02d-%02d, tahan=%d candle, "
+               "tutup_jam=%d, Jumat=%d, risiko=%.2f%%, rugi_harian=%.2f%%, "
+               "rugi_beruntun=%d, drawdown=%.2f%%.",
+               active_mode, signal_timeframe, minimum_score, sl_atr, risk_reward,
+               breakeven_r, trailing_start_r, trailing_atr, max_transactions_daily,
+               max_spread_atr_percent, trading_hour_start, trading_hour_end,
+               max_hold_candles, close_all_hour, close_friday_hour,
+               effective_risk_percent, effective_daily_loss_percent,
+               effective_consecutive_losses, effective_drawdown_percent);
+   return true;
 }
 
 string GlobalKey(string suffix)
 {
    return global_prefix + suffix;
-}
-
-bool IsSupportedTimeframe(string timeframe)
-{
-   return timeframe == "M1" || timeframe == "M5" || timeframe == "M15" ||
-          timeframe == "M30" || timeframe == "H1" || timeframe == "H4" ||
-          timeframe == "D1";
 }
 
 datetime ServerDayStart(datetime now, int &day_id)
@@ -158,10 +373,10 @@ bool CheckDrawdownLimit()
    }
 
    double drawdown = (peak - equity) / peak * 100.0;
-   if(drawdown >= MaksDrawdownPersen)
+   if(drawdown >= effective_drawdown_percent)
    {
       PrintFormat("EA dihentikan: drawdown %.2f%% mencapai batas %.2f%%.",
-                  drawdown, MaksDrawdownPersen);
+                  drawdown, effective_drawdown_percent);
       ExpertRemove();
       return false;
    }
@@ -280,32 +495,16 @@ int CountConsecutiveLosses(datetime now)
    return losses;
 }
 
-bool IsAvoidedHour(datetime now)
-{
-   MqlDateTime parts;
-   TimeToStruct(now, parts);
-   string hours[];
-   ushort separator = StringGetCharacter(",", 0);
-   int count = StringSplit(JamServerDihindari, separator, hours);
-   for(int index = 0; index < count; index++)
-   {
-      string hour_text = Trimmed(hours[index]);
-      if(hour_text == "")
-         continue;
-      int hour = (int)StringToInteger(hour_text);
-      if(hour >= 0 && hour <= 23 && hour == parts.hour)
-         return true;
-   }
-   return false;
-}
-
-bool GetSignal(string &signal, double &atr, double &signal_spread, datetime &candle_time)
+bool GetSignal(string timeframe, string &signal, double &atr,
+               double &signal_spread, datetime &candle_time,
+               string &reason)
 {
    char request[];
    char response[];
    string response_headers;
    ResetLastError();
-   int status = WebRequest("GET", SignalUrl(), "", 3000, request, response, response_headers);
+   int status = WebRequest("GET", SignalUrl(), "", 3000,
+                           request, response, response_headers);
    if(status != 200)
    {
       PrintFormat("Entry ditolak: WebRequest sinyal gagal, HTTP=%d, error=%d.", status, GetLastError());
@@ -313,6 +512,13 @@ bool GetSignal(string &signal, double &atr, double &signal_spread, datetime &can
    }
 
    string json = CharArrayToString(response, 0, -1, CP_UTF8);
+   if(JsonField(json, "mode") != active_mode ||
+      JsonField(json, "tf") != timeframe)
+   {
+      Print("Entry ditolak: mode atau timeframe respons sinyal tidak sesuai preset aktif.");
+      return false;
+   }
+   reason = JsonField(json, "alasan");
    string stale = JsonField(json, "data_basi");
    if(stale == "true")
    {
@@ -328,7 +534,7 @@ bool GetSignal(string &signal, double &atr, double &signal_spread, datetime &can
    signal = JsonField(json, "sinyal_baru");
    if(signal == "" || signal == "null")
    {
-      Print("Tidak ada entry: sinyal_baru bernilai null.");
+      PrintFormat("Tidak ada entry: sinyal_baru null. Alasan analisa: %s.", reason);
       return false;
    }
    StringToUpper(signal);
@@ -351,7 +557,7 @@ bool GetSignal(string &signal, double &atr, double &signal_spread, datetime &can
    return true;
 }
 
-bool ReadBotEnabled()
+bool ReadBotControl(bool &enabled, string &mode)
 {
    char request[];
    char response[];
@@ -367,16 +573,23 @@ bool ReadBotEnabled()
    }
 
    string json = CharArrayToString(response, 0, -1, CP_UTF8);
-   string enabled = JsonField(json, "enabled");
-   if(enabled != "true" && enabled != "false")
+   string enabled_field = JsonField(json, "enabled");
+   mode = JsonField(json, "mode");
+   if(enabled_field != "true" && enabled_field != "false")
    {
       Print("Bot nonaktif sementara: respons kontrol Flask tidak valid.");
       return false;
    }
-   return enabled == "true";
+   if(ModeId(mode) < 0)
+   {
+      Print("Bot nonaktif sementara: mode strategi Flask tidak valid.");
+      return false;
+   }
+   enabled = enabled_field == "true";
+   return true;
 }
 
-bool PublishPortfolio(bool bot_enabled)
+bool PublishPortfolio(bool bot_enabled, string bot_mode)
 {
    string positions = "[";
    bool first = true;
@@ -387,27 +600,35 @@ bool PublishPortfolio(bool bot_enabled)
          continue;
       string side = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY
          ? "BUY" : "SELL";
+      string position_symbol = PositionGetString(POSITION_SYMBOL);
+      double volume = PositionGetDouble(POSITION_VOLUME);
+      double open_price = PositionGetDouble(POSITION_PRICE_OPEN);
+      double stop_loss = PositionGetDouble(POSITION_SL);
       if(!first)
          positions += ",";
       first = false;
-      positions += "{\"symbol\":\"" + PositionGetString(POSITION_SYMBOL) + "\"";
+      positions += "{\"symbol\":\"" + position_symbol + "\"";
       positions += ",\"side\":\"" + side + "\"";
-      positions += ",\"volume\":" + DoubleToString(PositionGetDouble(POSITION_VOLUME), 8);
-      positions += ",\"open_price\":" + DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN), 8);
+      positions += ",\"volume\":" + DoubleToString(volume, 8);
+      positions += ",\"open_price\":" + DoubleToString(open_price, 8);
       positions += ",\"current_price\":" + DoubleToString(PositionGetDouble(POSITION_PRICE_CURRENT), 8);
-      positions += ",\"sl\":" + DoubleToString(PositionGetDouble(POSITION_SL), 8);
+      positions += ",\"sl\":" + DoubleToString(stop_loss, 8);
       positions += ",\"tp\":" + DoubleToString(PositionGetDouble(POSITION_TP), 8);
-      positions += ",\"profit\":" + DoubleToString(PositionGetDouble(POSITION_PROFIT), 2) + "}";
+      positions += ",\"profit\":" + DoubleToString(PositionGetDouble(POSITION_PROFIT), 2);
+      positions += "}";
    }
    positions += "]";
 
    string json = "{\"is_demo\":true";
    json += ",\"bot_enabled\":" + (bot_enabled ? "true" : "false");
+   json += ",\"bot_mode\":\"" + bot_mode + "\"";
    json += ",\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2);
    json += ",\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2);
    json += ",\"margin\":" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN), 2);
    json += ",\"free_margin\":" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2);
    json += ",\"currency\":\"" + AccountInfoString(ACCOUNT_CURRENCY) + "\"";
+   json += ",\"contract_size\":" +
+           DoubleToString(SymbolInfoDouble(Sym, SYMBOL_TRADE_CONTRACT_SIZE), 8);
    json += ",\"positions\":" + positions + "}";
 
    char request[];
@@ -459,6 +680,248 @@ ulong FindMatchingPosition()
    return 0;
 }
 
+string PositionPlanKey(ulong ticket, string suffix)
+{
+   return StringFormat("%sP%I64u_%s", global_prefix, ticket, suffix);
+}
+
+bool StorePositionPlan(ulong ticket, double atr, double breakeven,
+                       double trailing_start, double trail_atr,
+                       int mode_id, int max_hold, int timeframe_seconds,
+                       double entry_spread)
+{
+   if(ticket == 0 || !PositionSelectByTicket(ticket))
+      return false;
+   if(GlobalVariableCheck(PositionPlanKey(ticket, "R")))
+      return true;
+   double entry = PositionGetDouble(POSITION_PRICE_OPEN);
+   double stop_loss = PositionGetDouble(POSITION_SL);
+   double risk_distance = MathAbs(entry - stop_loss);
+   if(risk_distance <= 0.0 || atr <= 0.0 || timeframe_seconds <= 0)
+   {
+      PrintFormat("Peringatan: rencana trailing posisi %I64u tidak disimpan karena SL/ATR tidak valid.", ticket);
+      return false;
+   }
+
+   GlobalVariableSet(PositionPlanKey(ticket, "R"), risk_distance);
+   GlobalVariableSet(PositionPlanKey(ticket, "A"), atr);
+   GlobalVariableSet(PositionPlanKey(ticket, "B"), breakeven);
+   GlobalVariableSet(PositionPlanKey(ticket, "S"), trailing_start);
+   GlobalVariableSet(PositionPlanKey(ticket, "D"), trail_atr);
+   GlobalVariableSet(PositionPlanKey(ticket, "H"), PositionGetDouble(POSITION_PRICE_CURRENT));
+   GlobalVariableSet(PositionPlanKey(ticket, "M"), mode_id);
+   GlobalVariableSet(PositionPlanKey(ticket, "N"), max_hold);
+   GlobalVariableSet(PositionPlanKey(ticket, "T"), timeframe_seconds);
+   GlobalVariableSet(PositionPlanKey(ticket, "W"), entry_spread);
+   return true;
+}
+
+bool LoadPositionPlan(ulong ticket, double entry, double stop_loss,
+                      double &risk_distance, double &atr,
+                      double &position_breakeven, double &position_trailing_start,
+                      double &position_trailing_atr, int &mode_id,
+                      int &position_max_hold, int &timeframe_seconds,
+                      double &entry_spread)
+{
+   string suffixes[] = {"R", "A", "B", "S", "D", "M", "N", "T", "W"};
+   bool complete = true;
+   for(int index = 0; index < ArraySize(suffixes); index++)
+      if(!GlobalVariableCheck(PositionPlanKey(ticket, suffixes[index])))
+         complete = false;
+
+   if(complete)
+   {
+      risk_distance = GlobalVariableGet(PositionPlanKey(ticket, "R"));
+      atr = GlobalVariableGet(PositionPlanKey(ticket, "A"));
+      position_breakeven = GlobalVariableGet(PositionPlanKey(ticket, "B"));
+      position_trailing_start = GlobalVariableGet(PositionPlanKey(ticket, "S"));
+      position_trailing_atr = GlobalVariableGet(PositionPlanKey(ticket, "D"));
+      mode_id = (int)GlobalVariableGet(PositionPlanKey(ticket, "M"));
+      position_max_hold = (int)GlobalVariableGet(PositionPlanKey(ticket, "N"));
+      timeframe_seconds = (int)GlobalVariableGet(PositionPlanKey(ticket, "T"));
+      entry_spread = GlobalVariableGet(PositionPlanKey(ticket, "W"));
+      return risk_distance > 0.0 && atr > 0.0 &&
+             position_breakeven > 0.0 && position_trailing_start > 0.0 &&
+             position_trailing_atr > 0.0 && timeframe_seconds > 0;
+   }
+
+   risk_distance = MathAbs(entry - stop_loss);
+   atr = risk_distance / sl_atr;
+   if(risk_distance <= 0.0 || atr <= 0.0)
+      return false;
+   mode_id = active_mode_id;
+   position_breakeven = breakeven_r;
+   position_trailing_start = trailing_start_r;
+   position_trailing_atr = trailing_atr;
+   position_max_hold = max_hold_candles;
+   timeframe_seconds = signal_timeframe_seconds;
+   MqlTick current_tick;
+   entry_spread = SymbolInfoTick(Sym, current_tick) ? current_tick.ask - current_tick.bid : 0.0;
+   PrintFormat("Peringatan: rencana posisi lama %I64u dipulihkan dari preset EA saat ini.", ticket);
+   return StorePositionPlan(ticket, atr, position_breakeven,
+                            position_trailing_start, position_trailing_atr,
+                            mode_id, position_max_hold, timeframe_seconds,
+                            entry_spread);
+}
+
+void ManageOpenPositions()
+{
+   double point = SymbolInfoDouble(Sym, SYMBOL_POINT);
+   int digits = (int)SymbolInfoInteger(Sym, SYMBOL_DIGITS);
+   if(point <= 0.0)
+      return;
+   datetime now = TimeTradeServer();
+   MqlDateTime clock;
+   TimeToStruct(now, clock);
+
+   for(int index = PositionsTotal() - 1; index >= 0; index--)
+   {
+      ulong ticket = PositionGetTicket(index);
+      if(ticket == 0 || PositionGetString(POSITION_SYMBOL) != Sym ||
+         (ulong)PositionGetInteger(POSITION_MAGIC) != MagicNumber)
+         continue;
+
+      bool daily_close = close_all_hour > 0 && clock.hour >= close_all_hour;
+      bool friday_close = clock.day_of_week == 5 && close_friday_hour > 0 &&
+                          clock.hour >= close_friday_hour;
+      if(daily_close || friday_close)
+      {
+         PrintFormat("Menutup posisi %I64u sesuai batas waktu preset %s.",
+                     ticket, daily_close ? "tutup_semua_jam" : "tutup_jumat_jam");
+         if(!trade.PositionClose(ticket, (ulong)Deviation))
+            PrintFormat("Peringatan: penutupan jadwal posisi %I64u gagal, retcode=%u (%s).",
+                        ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
+         continue;
+      }
+
+      double entry = PositionGetDouble(POSITION_PRICE_OPEN);
+      double current_sl = PositionGetDouble(POSITION_SL);
+      double take_profit = PositionGetDouble(POSITION_TP);
+      if(current_sl <= 0.0 || take_profit <= 0.0)
+      {
+         PrintFormat("Peringatan: posisi %I64u tidak memiliki SL atau TP; trailing dilewati.", ticket);
+         continue;
+      }
+      double risk_distance = 0.0;
+      double atr = 0.0;
+      double position_breakeven = 0.0;
+      double position_trailing_start = 0.0;
+      double position_trailing_atr = 0.0;
+      int position_mode = 0;
+      int position_max_hold = 0;
+      int timeframe_seconds = 0;
+      double entry_spread = 0.0;
+      if(!LoadPositionPlan(ticket, entry, current_sl, risk_distance, atr,
+                           position_breakeven, position_trailing_start,
+                           position_trailing_atr, position_mode,
+                           position_max_hold, timeframe_seconds, entry_spread))
+      {
+         PrintFormat("Peringatan: parameter rencana posisi %I64u tidak tersedia.", ticket);
+         continue;
+      }
+
+      if(position_max_hold > 0)
+      {
+         datetime opened_at = (datetime)PositionGetInteger(POSITION_TIME);
+         ENUM_TIMEFRAMES position_period = TimeframeBySeconds(timeframe_seconds);
+         int entry_bar = iBarShift(Sym, position_period, opened_at, false);
+         int current_bar = iBarShift(Sym, position_period, now, false);
+         int elapsed_candles = entry_bar >= 0 && current_bar >= 0
+            ? entry_bar - current_bar
+            : (int)((now - opened_at) / timeframe_seconds);
+         if(elapsed_candles >= position_max_hold)
+         {
+            PrintFormat("Menutup posisi %I64u setelah %d candle mode %s.",
+                        ticket, elapsed_candles, EnumToString((ENUM_MODE)position_mode));
+            if(!trade.PositionClose(ticket, (ulong)Deviation))
+               PrintFormat("Peringatan: penutupan maksimum candle posisi %I64u gagal, retcode=%u (%s).",
+                           ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
+            continue;
+         }
+      }
+
+      ENUM_POSITION_TYPE type =
+         (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+      MqlTick tick;
+      if(!SymbolInfoTick(Sym, tick))
+         continue;
+      bool is_buy = type == POSITION_TYPE_BUY;
+      double market_price = is_buy ? tick.bid : tick.ask;
+      double favorable_distance = is_buy ? market_price - entry : entry - market_price;
+      double progress_r = favorable_distance / risk_distance;
+      string best_key = PositionPlanKey(ticket, "H");
+      double best_price = GlobalVariableCheck(best_key)
+         ? GlobalVariableGet(best_key) : market_price;
+      if(is_buy && market_price > best_price)
+         best_price = market_price;
+      if(!is_buy && market_price < best_price)
+         best_price = market_price;
+      GlobalVariableSet(best_key, best_price);
+
+      double candidate_sl = current_sl;
+      bool should_modify = false;
+      if(progress_r >= position_breakeven)
+      {
+         candidate_sl = is_buy ? entry + entry_spread : entry - entry_spread;
+         should_modify = true;
+      }
+      if(progress_r >= position_trailing_start)
+      {
+         double trailing_candidate = is_buy
+            ? best_price - atr * position_trailing_atr
+            : best_price + atr * position_trailing_atr;
+         candidate_sl = is_buy
+            ? MathMax(candidate_sl, trailing_candidate)
+            : MathMin(candidate_sl, trailing_candidate);
+         should_modify = true;
+      }
+      if(!should_modify)
+         continue;
+
+      candidate_sl = NormalizeDouble(candidate_sl, digits);
+      if(MathAbs(candidate_sl - current_sl) < 0.10)
+         continue;
+      if(is_buy && candidate_sl <= current_sl + point * 0.5)
+         continue;
+      if(!is_buy && candidate_sl >= current_sl - point * 0.5)
+         continue;
+
+      if((is_buy && market_price <= candidate_sl) ||
+         (!is_buy && market_price >= candidate_sl))
+      {
+         PrintFormat("SL trailing posisi %I64u terlewati saat rebound; menutup posisi.",
+                     ticket);
+         if(!trade.PositionClose(ticket, (ulong)Deviation))
+            PrintFormat("Peringatan: tutup posisi %I64u gagal, retcode=%u (%s).",
+                        ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription());
+         continue;
+      }
+
+      double stop_level =
+         (double)SymbolInfoInteger(Sym, SYMBOL_TRADE_STOPS_LEVEL) * point;
+      double freeze_level =
+         (double)SymbolInfoInteger(Sym, SYMBOL_TRADE_FREEZE_LEVEL) * point;
+      double minimum_distance = MathMax(stop_level, freeze_level + point);
+      if((is_buy && market_price - candidate_sl < minimum_distance) ||
+         (!is_buy && candidate_sl - market_price < minimum_distance))
+         continue;
+
+      bool modified = trade.PositionModify(ticket, candidate_sl, take_profit);
+      uint retcode = trade.ResultRetcode();
+      if(!modified || (retcode != TRADE_RETCODE_DONE &&
+                       retcode != TRADE_RETCODE_NO_CHANGES))
+      {
+         PrintFormat("Trailing SL posisi %I64u gagal diperbarui, retcode=%u (%s).",
+                     ticket, retcode, trade.ResultRetcodeDescription());
+         continue;
+      }
+      PrintFormat("Manajemen posisi %I64u (%s): SL digeser ke %.5f; TP tetap %.5f. Retcode=%u (%s).",
+                  ticket, EnumToString((ENUM_MODE)position_mode), candidate_sl,
+                  take_profit, trade.ResultRetcode(),
+                  trade.ResultRetcodeDescription());
+   }
+}
+
 void Reject(string reason)
 {
    Print("Entry ditolak: ", reason);
@@ -482,14 +945,24 @@ void ProcessSignal()
    if(!CheckDrawdownLimit())
       return;
 
+   MqlDateTime parts;
+   TimeToStruct(now, parts);
+   if(parts.hour < trading_hour_start || parts.hour >= trading_hour_end)
+   {
+      Reject(StringFormat("di luar jam trading server broker %02d-%02d.",
+                          trading_hour_start, trading_hour_end));
+      return;
+   }
+
    string signal;
    double atr = 0.0;
    double signal_spread = 0.0;
    datetime candle_time = 0;
-   if(!GetSignal(signal, atr, signal_spread, candle_time))
+   string reason = "";
+   if(!GetSignal(signal_timeframe, signal, atr, signal_spread, candle_time, reason))
       return;
 
-   string candle_key = GlobalKey("candle");
+   string candle_key = GlobalKey("candle_" + signal_timeframe);
    double previous_candle = GlobalVariableCheck(candle_key)
       ? GlobalVariableGet(candle_key)
       : 0.0;
@@ -499,22 +972,15 @@ void ProcessSignal()
       return;
    }
    GlobalVariableSet(candle_key, (double)candle_time);
-   PrintFormat("Memproses sinyal %s untuk candle tertutup %s.",
-               signal, TimeToString(candle_time));
+   PrintFormat("Analisa %s (%s): sinyal %s, skor minimum %d, alasan: %s. Candle tertutup %s.",
+               active_mode, signal_timeframe, signal, minimum_score, reason,
+               TimeToString(candle_time));
 
    if(HasMatchingExposure())
       return;
 
-   if(IsAvoidedHour(now))
-   {
-      MqlDateTime parts;
-      TimeToStruct(now, parts);
-      Reject(StringFormat("jam server %02d dihindari.", parts.hour));
-      return;
-   }
-
    double equity = AccountInfoDouble(ACCOUNT_EQUITY);
-   double daily_loss_limit = day_equity * MaksRugiHarianPersen / 100.0;
+   double daily_loss_limit = day_equity * effective_daily_loss_percent / 100.0;
    double daily_change = equity - day_equity;
    if(daily_change <= -daily_loss_limit)
    {
@@ -526,20 +992,20 @@ void ProcessSignal()
    int transactions_today = CountTodayEntries(day_start, now);
    if(transactions_today < 0)
       return;
-   if(transactions_today >= MaksTransaksiHarian)
+   if(transactions_today >= max_transactions_daily)
    {
       Reject(StringFormat("jumlah transaksi hari ini %d mencapai batas %d.",
-                          transactions_today, MaksTransaksiHarian));
+                          transactions_today, max_transactions_daily));
       return;
    }
 
    int consecutive_losses = CountConsecutiveLosses(now);
    if(consecutive_losses < 0)
       return;
-   if(consecutive_losses >= MaksRugiBeruntun)
+   if(consecutive_losses >= effective_consecutive_losses)
    {
       Reject(StringFormat("rugi beruntun %d mencapai batas %d.",
-                          consecutive_losses, MaksRugiBeruntun));
+                          consecutive_losses, effective_consecutive_losses));
       return;
    }
 
@@ -551,25 +1017,24 @@ void ProcessSignal()
    }
    double actual_spread = tick.ask - tick.bid;
    double spread = MathMax(actual_spread, signal_spread);
-   if(spread > SpreadMaks)
+   double max_spread = atr * max_spread_atr_percent / 100.0;
+   if(spread > max_spread)
    {
-      Reject(StringFormat("spread %.5f melebihi batas %.5f.", spread, SpreadMaks));
-      return;
-   }
-   if(spread > 0.05 * atr)
-   {
-      Reject(StringFormat("spread %.5f melebihi 5%% ATR %.5f.", spread, 0.05 * atr));
+      Reject(StringFormat("spread %.5f melebihi %.2f%% ATR (batas %.5f).",
+                          spread, max_spread_atr_percent, max_spread));
       return;
    }
 
    double point = SymbolInfoDouble(Sym, SYMBOL_POINT);
    double tick_size = SymbolInfoDouble(Sym, SYMBOL_TRADE_TICK_SIZE);
    double tick_value = SymbolInfoDouble(Sym, SYMBOL_TRADE_TICK_VALUE);
+   double contract_size = SymbolInfoDouble(Sym, SYMBOL_TRADE_CONTRACT_SIZE);
    double volume_min = SymbolInfoDouble(Sym, SYMBOL_VOLUME_MIN);
    double volume_max = SymbolInfoDouble(Sym, SYMBOL_VOLUME_MAX);
    double volume_step = SymbolInfoDouble(Sym, SYMBOL_VOLUME_STEP);
    int digits = (int)SymbolInfoInteger(Sym, SYMBOL_DIGITS);
-   if(point <= 0.0 || tick_size <= 0.0 || tick_value <= 0.0 ||
+   if(point <= 0.0 || tick_size <= 0.0 ||
+      contract_size <= 0.0 ||
       volume_min <= 0.0 || volume_max < volume_min || volume_step <= 0.0)
    {
       Reject("spesifikasi tick, volume, atau point dari broker tidak valid.");
@@ -577,8 +1042,8 @@ void ProcessSignal()
    }
 
    double entry = signal == "BUY" ? tick.ask : tick.bid;
-   double stop_distance = SLxATR * atr;
-   double target_distance = RR * stop_distance;
+   double stop_distance = sl_atr * atr;
+   double target_distance = risk_reward * stop_distance;
    double stop_loss = signal == "BUY"
       ? NormalizeDouble(entry - stop_distance, digits)
       : NormalizeDouble(entry + stop_distance, digits);
@@ -597,11 +1062,27 @@ void ProcessSignal()
       return;
    }
 
-   double risk_amount = equity * RisikoPersen / 100.0;
-   double loss_per_lot = (sl_distance / tick_size) * tick_value;
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   double risk_amount = balance * effective_risk_percent / 100.0;
+   ENUM_ORDER_TYPE order_type = signal == "BUY" ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   double one_lot_stop_result = 0.0;
+   ResetLastError();
+   if(!OrderCalcProfit(order_type, Sym, 1.0, entry, stop_loss,
+                       one_lot_stop_result))
+   {
+      Reject(StringFormat("OrderCalcProfit untuk estimasi rugi 1 lot gagal, error=%d.",
+                          GetLastError()));
+      return;
+   }
+   double loss_per_lot = MathAbs(one_lot_stop_result);
    if(risk_amount <= 0.0 || loss_per_lot <= 0.0)
    {
       Reject("nilai risiko atau potensi rugi per lot tidak valid.");
+      return;
+   }
+   if(one_lot_stop_result >= 0.0)
+   {
+      Reject("OrderCalcProfit tidak memperkirakan kerugian pada harga SL; entry dibatalkan.");
       return;
    }
    double raw_volume = risk_amount / loss_per_lot;
@@ -614,7 +1095,26 @@ void ProcessSignal()
       return;
    }
 
-   ENUM_ORDER_TYPE order_type = signal == "BUY" ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   double final_stop_result = 0.0;
+   ResetLastError();
+   if(!OrderCalcProfit(order_type, Sym, volume, entry, stop_loss,
+                       final_stop_result))
+   {
+      Reject(StringFormat("OrderCalcProfit untuk validasi lot akhir gagal, error=%d.",
+                          GetLastError()));
+      return;
+   }
+   double final_stop_risk = MathMax(0.0, -final_stop_result);
+   if(final_stop_result >= 0.0 || final_stop_risk > risk_amount * 1.5)
+   {
+      Reject(StringFormat("risiko lot akhir %.2f melebihi batas pengaman %.2f (target %.2f); order dibatalkan.",
+                          final_stop_risk, risk_amount * 1.5, risk_amount));
+      return;
+   }
+   PrintFormat("Sizing %s: saldo=%.2f risiko=%.2f%% target=%.2f tick_size=%.8f tick_value=%.8f contract_size=%.2f rugi_1_lot_di_SL=%.2f volume=%.8f risiko_akhir=%.2f.",
+               signal, balance, effective_risk_percent, risk_amount, tick_size,
+               tick_value, contract_size, loss_per_lot, volume, final_stop_risk);
+
    double required_margin = 0.0;
    if(!OrderCalcMargin(order_type, Sym, volume, entry, required_margin))
    {
@@ -637,12 +1137,22 @@ void ProcessSignal()
       return;
    }
 
+   pending_atr = atr;
+   pending_breakeven_r = breakeven_r;
+   pending_trailing_start_r = trailing_start_r;
+   pending_trailing_atr = trailing_atr;
+   pending_mode_id = active_mode_id;
+   pending_max_hold_candles = max_hold_candles;
+   pending_timeframe_seconds = signal_timeframe_seconds;
+   pending_entry_spread = spread;
+   string order_comment = "XAU " + active_mode;
    bool sent = signal == "BUY"
-      ? trade.Buy(volume, Sym, entry, stop_loss, take_profit, "EksekusiXau")
-      : trade.Sell(volume, Sym, entry, stop_loss, take_profit, "EksekusiXau");
+      ? trade.Buy(volume, Sym, entry, stop_loss, take_profit, order_comment)
+      : trade.Sell(volume, Sym, entry, stop_loss, take_profit, order_comment);
    uint retcode = trade.ResultRetcode();
-   PrintFormat("Order %s dikirim: volume=%.8f entry=%.5f SL=%.5f TP=%.5f retcode=%u (%s).",
-               signal, volume, entry, stop_loss, take_profit,
+   PrintFormat("Order %s mode %s dikirim: volume=%.8f entry=%.5f SL=%.5f TP=%.5f; alasan: %s; retcode=%u (%s).",
+               signal, active_mode,
+               volume, entry, stop_loss, take_profit, reason,
                retcode, trade.ResultRetcodeDescription());
    if(!sent || (retcode != TRADE_RETCODE_DONE &&
                 retcode != TRADE_RETCODE_DONE_PARTIAL &&
@@ -655,6 +1165,16 @@ void ProcessSignal()
 
    if(retcode == TRADE_RETCODE_PLACED)
       Print("Order masih berstatus placed; verifikasi SL/TP dilakukan saat posisi terisi.");
+   else
+   {
+      ulong position_ticket = FindMatchingPosition();
+      if(position_ticket == 0 ||
+         !StorePositionPlan(position_ticket, atr, breakeven_r,
+                            trailing_start_r, trailing_atr, pending_mode_id,
+                            pending_max_hold_candles, pending_timeframe_seconds,
+                            pending_entry_spread))
+         Print("Peringatan: order terisi tetapi preset breakeven/trailing gagal disimpan.");
+   }
 }
 
 int OnInit()
@@ -665,11 +1185,8 @@ int OnInit()
       return INIT_FAILED;
    }
 
-   if(!IsSupportedTimeframe(TFSinyal) || PollDetik < 1 ||
-      RisikoPersen <= 0.0 || MaksRugiHarianPersen <= 0.0 ||
-      MaksTransaksiHarian < 1 || MaksRugiBeruntun < 1 ||
-      MaksDrawdownPersen <= 0.0 || SLxATR <= 0.0 || RR <= 0.0 ||
-      SpreadMaks <= 0.0 || Deviation < 0 || Sym == "" || URLSinyal == "")
+   active_mode = ModeName(ModeTrading);
+   if(active_mode == "" || PollDetik < 1 || Deviation < 0 || Sym == "")
    {
       Print("EA gagal dimulai: konfigurasi input tidak valid.");
       return INIT_PARAMETERS_INCORRECT;
@@ -679,6 +1196,9 @@ int OnInit()
       PrintFormat("EA gagal dimulai: simbol %s tidak tersedia.", Sym);
       return INIT_FAILED;
    }
+
+   if(!LoadPreset())
+      return INIT_FAILED;
 
    global_prefix = StringFormat("EXAU_%I64d_%s_%I64u_",
                                 AccountInfoInteger(ACCOUNT_LOGIN), Sym, MagicNumber);
@@ -695,14 +1215,25 @@ int OnInit()
       return INIT_FAILED;
    }
 
-   PrintFormat("EksekusiXau aktif khusus akun demo. Simbol=%s, timeframe=%s, polling=%d detik.",
-               Sym, TFSinyal, PollDetik);
+   PrintFormat("EksekusiXau aktif khusus akun demo. Simbol=%s, mode=%s, timeframe=%s, polling=%d detik.",
+               Sym, active_mode, signal_timeframe, PollDetik);
    return INIT_SUCCEEDED;
 }
 
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+}
+
+void DeletePositionPlan(ulong ticket)
+{
+   string suffixes[] = {"R", "A", "B", "S", "D", "H", "M", "N", "T", "W"};
+   for(int index = 0; index < ArraySize(suffixes); index++)
+   {
+      string key = PositionPlanKey(ticket, suffixes[index]);
+      if(GlobalVariableCheck(key))
+         GlobalVariableDel(key);
+   }
 }
 
 void OnTimer()
@@ -713,8 +1244,30 @@ void OnTimer()
       ExpertRemove();
       return;
    }
-   bool bot_enabled = ReadBotEnabled();
-   PublishPortfolio(bot_enabled);
+   bool bot_enabled = false;
+   string requested_mode = active_mode;
+   bool control_available = ReadBotControl(bot_enabled, requested_mode);
+   if(!control_available)
+      bot_enabled = false;
+   else if(requested_mode != active_mode)
+   {
+      string previous_mode = active_mode;
+      active_mode = requested_mode;
+      if(!LoadPreset())
+      {
+         active_mode = previous_mode;
+         bot_enabled = false;
+         PrintFormat("Mode baru %s tidak diterapkan; posisi terbuka tetap memakai preset tersimpan.",
+                     requested_mode);
+      }
+      else
+      {
+         PrintFormat("Mode bot diubah menjadi %s; preset baru berlaku hanya untuk entry berikutnya.",
+                     active_mode);
+      }
+   }
+   PublishPortfolio(bot_enabled, active_mode);
+   ManageOpenPositions();
    if(!bot_state_initialized || bot_enabled != previous_bot_state)
    {
       Print(bot_enabled ? "Bot auto-trade demo diaktifkan dari XAU Terminal."
@@ -739,6 +1292,15 @@ void OnTradeTransaction(const MqlTradeTransaction &transaction,
       return;
 
    ENUM_DEAL_ENTRY entry = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(transaction.deal, DEAL_ENTRY);
+   long position_identifier =
+      (long)HistoryDealGetInteger(transaction.deal, DEAL_POSITION_ID);
+   if(entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_OUT_BY)
+   {
+      DeletePositionPlan((ulong)transaction.position);
+      if((ulong)transaction.position != (ulong)position_identifier)
+         DeletePositionPlan((ulong)position_identifier);
+      return;
+   }
    if(entry != DEAL_ENTRY_IN && entry != DEAL_ENTRY_INOUT)
       return;
 
@@ -751,7 +1313,14 @@ void OnTradeTransaction(const MqlTradeTransaction &transaction,
    double stop_loss = PositionGetDouble(POSITION_SL);
    double take_profit = PositionGetDouble(POSITION_TP);
    if(stop_loss > 0.0 && take_profit > 0.0)
+   {
+      if(pending_atr > 0.0)
+         StorePositionPlan(ticket, pending_atr, pending_breakeven_r,
+                           pending_trailing_start_r, pending_trailing_atr,
+                           pending_mode_id, pending_max_hold_candles,
+                           pending_timeframe_seconds, pending_entry_spread);
       return;
+   }
 
    PrintFormat("PERINGATAN: posisi %I64u terisi tanpa SL/TP; menutup posisi segera.", ticket);
    if(!trade.PositionClose(ticket, (ulong)Deviation))

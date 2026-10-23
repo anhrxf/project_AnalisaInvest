@@ -51,6 +51,31 @@
         <article class="quote-stat"><span>LOW BAR</span><strong id="low-price">—</strong></article>
       </section>
 
+      <section class="service-control-grid" aria-label="Status server dan kontrol bot">
+        <section class="terminal-panel feed-panel">
+          <div><p class="eyebrow">KONEKSI PASAR</p><h2>Status feed lokal</h2></div>
+          <p id="connection-message" role="status">Menghubungkan ke terminal MT5 desktop pada komputer ini.</p>
+          <small>Harga dan portofolio berasal dari terminal MT5 lokal. Hanya EA EksekusiXau pada akun demo yang dapat mengirim order; dashboard lokal meneruskan pilihan mode dan perintah aktif/nonaktif ke Flask.</small>
+        </section>
+
+        <article class="terminal-panel bot-panel">
+          <div class="portfolio-heading">
+            <div><p class="eyebrow">EKSEKUSI OTOMATIS</p><h2>Bot analisa</h2></div>
+            <span id="bot-status" class="portfolio-state offline">Nonaktif</span>
+          </div>
+          <label class="bot-mode-label" for="bot-mode">Mode trading</label>
+          <select id="bot-mode" class="bot-mode-select" disabled>
+            <option value="scalping">Scalping · M15</option>
+            <option value="daytrade" selected>Day Trade · H1</option>
+            <option value="swing">Swing · H4</option>
+          </select>
+          <p class="bot-description">Pilih Scalping, Day Trade, atau Swing. Mode baru diterapkan untuk entry berikutnya; posisi terbuka tetap memakai aturan saat entry.</p>
+          <button class="bot-toggle-button" id="bot-toggle" type="button" disabled>Menunggu koneksi akun demo</button>
+          <p class="bot-safety-note">Khusus akun demo. Risiko dibatasi maksimal 0,25% per transaksi; aturan jam, transaksi, SL/TP, breakeven, dan trailing mengikuti preset mode.</p>
+          <p id="bot-message" class="bot-message" role="status">Hubungkan EA EksekusiXau untuk mengaktifkan kontrol bot.</p>
+        </article>
+      </section>
+
       <section class="terminal-workspace">
         <aside class="terminal-panel market-watch-panel">
           <div class="terminal-section-heading"><strong>Market Watch</strong><span>⌄</span></div>
@@ -69,29 +94,55 @@
           </div>
         </aside>
 
-        <div class="terminal-panel chart-panel">
-          <div class="chart-toolbar">
-            <div class="chart-symbol"><span class="symbol-badge">XAU</span><div><strong id="chart-symbol">XAUUSD</strong><small id="chart-time-label">Gold Spot</small></div></div>
-            <div class="timeframe-picker" role="group" aria-label="Timeframe chart">
-              <button data-timeframe="M1" type="button">M1</button>
-              <button data-timeframe="M5" type="button">M5</button>
-              <button data-timeframe="M15" type="button">M15</button>
-              <button data-timeframe="M30" type="button">M30</button>
-              <button data-timeframe="H1" class="active" type="button">H1</button>
-              <button data-timeframe="H4" type="button">H4</button>
-              <button data-timeframe="D1" type="button">D1</button>
+        <div class="chart-portfolio-stack">
+          <div class="terminal-panel chart-panel">
+            <div class="chart-toolbar">
+              <div class="chart-symbol"><span class="symbol-badge">XAU</span><div><strong id="chart-symbol">XAUUSD</strong><small id="chart-time-label">Gold Spot</small></div></div>
+              <div class="timeframe-picker" role="group" aria-label="Timeframe chart">
+                <button data-timeframe="M1" type="button">M1</button>
+                <button data-timeframe="M5" type="button">M5</button>
+                <button data-timeframe="M15" type="button">M15</button>
+                <button data-timeframe="M30" type="button">M30</button>
+                <button data-timeframe="H1" class="active" type="button">H1</button>
+                <button data-timeframe="H4" type="button">H4</button>
+                <button data-timeframe="D1" type="button">D1</button>
+              </div>
+              <div class="price-zoom-controls" role="group" aria-label="Zoom vertikal harga">
+                <button id="chart-price-zoom-in" type="button" aria-label="Perbesar skala harga" title="Zoom vertikal masuk">＋</button>
+                <button id="chart-price-zoom-out" type="button" aria-label="Perkecil skala harga" title="Zoom vertikal keluar">−</button>
+              </div>
+              <button class="secondary-button chart-refresh" id="chart-refresh" type="button">Perbarui</button>
             </div>
-            <button class="secondary-button chart-refresh" id="chart-refresh" type="button">Perbarui</button>
+            <div class="indicator-legend">
+              <span class="legend-price" id="legend-price">XAUUSD —</span>
+              <span class="legend-sma20">SMA 20 <b id="legend-sma20">—</b></span>
+              <span class="legend-sma50">SMA 50 <b id="legend-sma50">—</b></span>
+            </div>
+            <div class="chart-wrap" id="chart-wrap">
+              <div class="chart-empty"><span class="spinner"></span><p>Menunggu data historis dari MetaTrader 5…</p></div>
+            </div>
+            <div class="chart-footer"><span id="history-label">Histori 500 candle</span><span class="chart-navigation-hint">Waktu WIB · Roda mouse: zoom samping · Tombol ＋/−: zoom harga atas/bawah · tarik chart: scroll</span><span id="updated-at">Belum diperbarui</span></div>
           </div>
-          <div class="indicator-legend">
-            <span class="legend-price" id="legend-price">XAUUSD —</span>
-            <span class="legend-sma20">SMA 20 <b id="legend-sma20">—</b></span>
-            <span class="legend-sma50">SMA 50 <b id="legend-sma50">—</b></span>
-          </div>
-          <div class="chart-wrap" id="chart-wrap">
-            <div class="chart-empty"><span class="spinner"></span><p>Menunggu data historis dari MetaTrader 5…</p></div>
-          </div>
-          <div class="chart-footer"><span id="history-label">Histori 500 candle</span><span id="updated-at">Belum diperbarui</span></div>
+
+          <article class="terminal-panel portfolio-panel">
+            <div class="portfolio-heading">
+              <div><p class="eyebrow">AKUN DEMO MT5</p><h2>Portofolio</h2></div>
+              <span id="portfolio-connection" class="portfolio-state offline">Menunggu EA</span>
+            </div>
+            <div class="portfolio-balance-grid">
+              <div><span>Saldo</span><strong id="portfolio-balance">—</strong></div>
+              <div><span>Ekuitas</span><strong id="portfolio-equity">—</strong></div>
+              <div><span>Margin</span><strong id="portfolio-margin">—</strong></div>
+              <div><span>Margin bebas</span><strong id="portfolio-free-margin">—</strong></div>
+            </div>
+            <div class="positions-heading"><strong>Posisi terbuka</strong><span id="positions-count">0 posisi</span></div>
+            <div class="positions-table-wrap">
+              <table class="positions-table">
+                <thead><tr><th>Simbol</th><th>Arah</th><th>Lot</th><th>Harga</th><th>SL / TP</th><th>P/L</th></tr></thead>
+                <tbody id="portfolio-positions"><tr><td colspan="6">Menunggu data dari EA demo.</td></tr></tbody>
+              </table>
+            </div>
+          </article>
         </div>
 
         <aside class="terminal-panel analysis-panel">
@@ -104,48 +155,9 @@
             <div class="technical-stat"><span>MACD 12/26</span><strong id="macd-value">—</strong></div>
             <div class="technical-stat"><span>MACD SIGNAL</span><strong id="macd-signal-value">—</strong></div>
           </div>
-          <div class="signal-card"><span class="signal-label">KONDISI TREN</span><strong id="trend-title">Menunggu data</strong><p id="trend-description">Buka terminal MetaTrader 5 yang sudah login dan pastikan simbol XAUUSD tersedia pada broker.</p></div>
+          <div class="signal-card"><span class="signal-label">ALASAN SINYAL BUY / SELL</span><strong id="trend-title">Menunggu data</strong><div id="trend-description" class="signal-explanation">Buka terminal MetaTrader 5 yang sudah login dan pastikan simbol XAUUSD tersedia pada broker.</div></div>
           <div class="symbol-details"><p class="eyebrow">SPESIFIKASI SIMBOL</p><div><span>Digits</span><strong id="symbol-digits">—</strong></div><div><span>Point</span><strong id="symbol-point">—</strong></div><div><span>Contract size</span><strong id="contract-size">—</strong></div><div><span>Currency</span><strong id="currency">—</strong></div></div>
         </aside>
-      </section>
-
-      <section class="terminal-panel feed-panel">
-        <div><p class="eyebrow">KONEKSI PASAR</p><h2>Status feed lokal</h2></div>
-        <p id="connection-message" role="status">Menghubungkan ke terminal MT5 desktop pada komputer ini.</p>
-        <small>Harga dan portofolio berasal dari terminal MT5 lokal. Hanya EA EksekusiXau pada akun demo yang dapat mengirim order; web hanya mengirim perintah aktif/nonaktif ke Flask lokal.</small>
-      </section>
-
-      <section class="portfolio-grid" aria-label="Portofolio dan bot demo">
-        <article class="terminal-panel portfolio-panel">
-          <div class="portfolio-heading">
-            <div><p class="eyebrow">AKUN DEMO MT5</p><h2>Portofolio</h2></div>
-            <span id="portfolio-connection" class="portfolio-state offline">Menunggu EA</span>
-          </div>
-          <div class="portfolio-balance-grid">
-            <div><span>Saldo</span><strong id="portfolio-balance">—</strong></div>
-            <div><span>Ekuitas</span><strong id="portfolio-equity">—</strong></div>
-            <div><span>Margin</span><strong id="portfolio-margin">—</strong></div>
-            <div><span>Margin bebas</span><strong id="portfolio-free-margin">—</strong></div>
-          </div>
-          <div class="positions-heading"><strong>Posisi terbuka</strong><span id="positions-count">0 posisi</span></div>
-          <div class="positions-table-wrap">
-            <table class="positions-table">
-              <thead><tr><th>Simbol</th><th>Arah</th><th>Lot</th><th>Harga</th><th>SL / TP</th><th>P/L</th></tr></thead>
-              <tbody id="portfolio-positions"><tr><td colspan="6">Menunggu data dari EA demo.</td></tr></tbody>
-            </table>
-          </div>
-        </article>
-
-        <article class="terminal-panel bot-panel">
-          <div class="portfolio-heading">
-            <div><p class="eyebrow">EKSEKUSI OTOMATIS</p><h2>Bot analisa</h2></div>
-            <span id="bot-status" class="portfolio-state offline">Nonaktif</span>
-          </div>
-          <p class="bot-description">Bot mengikuti sinyal candle tertutup Flask dan aturan risiko EA. Perintah aktif/nonaktif dikirim ke EA MT5.</p>
-          <button class="bot-toggle-button" id="bot-toggle" type="button" disabled>Menunggu koneksi akun demo</button>
-          <p class="bot-safety-note">Khusus akun demo. Risiko 0,25% per transaksi, SL berbasis ATR, target 2R, maksimal 3 transaksi per hari, batas rugi harian 1% dan drawdown 5%. Menonaktifkan bot hanya mencegah entry baru; posisi terbuka tetap memiliki SL/TP di MT5.</p>
-          <p id="bot-message" class="bot-message" role="status">Hubungkan EA EksekusiXau untuk mengaktifkan kontrol bot.</p>
-        </article>
       </section>
 
       <p class="disclaimer">Analisa teknikal ini merupakan alat bantu edukasi, bukan rekomendasi transaksi. Perdagangan XAUUSD berisiko tinggi; periksa spread, ukuran kontrak, leverage, dan spesifikasi broker Anda.</p>
