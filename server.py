@@ -17,6 +17,8 @@ state = {
     "bot_mode_configured": False,
     "bot_reported_enabled": False,
     "bot_reported_mode": "daytrade",
+    "trade_history": [],
+    "pending_commands": [],
 }
 TF_VALID = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"]
 PRESET = {
@@ -28,8 +30,8 @@ PRESET = {
         "min_jarak_sma_atr": 0.3,
     },
     "scalping": {
-        "tf": "M15", "min_skor": 3, "sl_atr": 1.5, "rr": 1.5,
-        "breakeven_R": 1.0, "trailing_mulai_R": 1.0, "trailing_atr": 0.5,
+        "tf": "M15", "min_skor": 2, "sl_atr": 1.0, "rr": 1.5,
+        "breakeven_R": 0.5, "trailing_mulai_R": 1.0, "trailing_atr": 0.5,
         "maks_transaksi_harian": 6, "spread_maks_atr_persen": 10,
         "jam_mulai": 11, "jam_akhir": 19, "maks_tahan_candle": 16,
         "tutup_semua_jam": 0, "tutup_jumat_jam": 20,
@@ -138,6 +140,8 @@ def hitung(rows):
     n = len(rows)
 
     sma20, sma50 = sma(c, 20), sma(c, 50)
+    ema9 = ema(c, 2 / 10)
+    ema21 = ema(c, 2 / 22)
 
     # RSI 14 (Wilder)
     up, dn = [0.0] * n, [0.0] * n
@@ -172,6 +176,7 @@ def hitung(rows):
         {
             "time": t[i], "open": o[i], "high": h[i], "low": l[i], "close": c[i],
             "vol": rows[i][5], "sma20": r2(sma20[i]), "sma50": r2(sma50[i]),
+            "ema9": r2(ema9[i]), "ema21": r2(ema21[i]),
             "rsi": r2(rsi[i]), "atr": r2(atr[i]), "macd": r2(macd[i]),
             "macd_signal": r2(sig[i]), "macd_hist": r2(hist[i]),
         }
@@ -262,7 +267,55 @@ def ingest_portfolio():
             if not math.isfinite(value):
                 return jsonify({"error": "nilai posisi tidak valid: " + field}), 400
             clean_position[field] = value
+        if "ticket" in position:
+            clean_position["ticket"] = position["ticket"]
         clean_positions.append(clean_position)
+
+    # Ingest actual closed trade history from MetaTrader
+    mt5_history = payload.get("history") or payload.get("deals")
+    if isinstance(mt5_history, list) and len(mt5_history) > 0:
+        state["trade_history"] = mt5_history
+
+    if state["portfolio"] and isinstance(state["portfolio"].get("positions"), list):
+        prev_positions = state["portfolio"]["positions"]
+        for prev_pos in prev_positions:
+            still_open = any(
+                p["symbol"] == prev_pos["symbol"]
+                and p["side"] == prev_pos["side"]
+                and abs(p["open_price"] - prev_pos["open_price"]) < 0.001
+                and abs(p["volume"] - prev_pos["volume"]) < 0.001
+                for p in clean_positions
+            )
+            if not still_open:
+                exit_price = prev_pos.get("current_price", prev_pos["open_price"])
+                pnl = prev_pos.get("profit", 0.0)
+                sl = prev_pos.get("sl", 0.0)
+                tp = prev_pos.get("tp", 0.0)
+                reason = "Close Manual / Trailing"
+                if tp > 0 and ((prev_pos["side"] == "BUY" and exit_price >= tp) or (prev_pos["side"] == "SELL" and exit_price <= tp)):
+                    reason = "Take Profit (TP Hit)"
+                elif sl > 0 and ((prev_pos["side"] == "BUY" and exit_price <= sl) or (prev_pos["side"] == "SELL" and exit_price >= sl)):
+                    reason = "Stop Loss (SL Hit)"
+                elif pnl > 0:
+                    reason = "Target / Trailing Profit"
+
+                closed_trade = {
+                    "id": int(time.time() * 1000) % 1000000,
+                    "symbol": prev_pos["symbol"],
+                    "side": prev_pos["side"],
+                    "volume": prev_pos["volume"],
+                    "open_price": prev_pos["open_price"],
+                    "close_price": exit_price,
+                    "sl": sl,
+                    "tp": tp,
+                    "profit": pnl,
+                    "pips": round(abs(exit_price - prev_pos["open_price"]), 2),
+                    "exit_reason": reason,
+                    "closed_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+                    "mode": state["bot_mode"],
+                    "status": "WIN" if pnl >= 0 else "LOSS",
+                }
+                state.setdefault("trade_history", []).insert(0, closed_trade)
 
     state["portfolio"] = {
         **account,
@@ -286,13 +339,156 @@ def ingest_portfolio():
 @app.get("/api/portfolio")
 def portfolio():
     received_at = state["portfolio_received_at"]
-    if state["portfolio"] is None or time.time() - received_at > 15:
+    if state["portfolio"] is None or time.time() - received_at > 60:
         return jsonify({"error": "menunggu data portofolio EA demo"}), 503
     return jsonify({
         **state["portfolio"],
         "is_demo": True,
         "updated_at": received_at,
     })
+
+
+@app.get("/api/history")
+def trade_history():
+    all_trades = state.get("trade_history", [])
+    total_trades = len(all_trades)
+    wins = [t for t in all_trades if float(t.get("profit", 0)) > 0]
+    losses = [t for t in all_trades if float(t.get("profit", 0)) < 0]
+    total_profit = sum(float(t.get("profit", 0)) for t in all_trades)
+    gross_profit = sum(float(t.get("profit", 0)) for t in wins)
+    gross_loss = abs(sum(float(t.get("profit", 0)) for t in losses))
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (99.0 if total_trades > 0 else 0.0)
+    win_rate = round(len(wins) / total_trades * 100, 1) if total_trades > 0 else 0.0
+
+    return jsonify({
+        "trades": all_trades,
+        "summary": {
+            "total_trades": total_trades,
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate": win_rate,
+            "total_profit": round(total_profit, 2),
+            "gross_profit": round(gross_profit, 2),
+            "gross_loss": round(gross_loss, 2),
+            "profit_factor": profit_factor,
+            "avg_profit": round(total_profit / total_trades, 2) if total_trades > 0 else 0,
+        }
+    })
+
+
+@app.post("/api/history/clear")
+def clear_history():
+    state["trade_history"] = []
+    return jsonify({"status": "ok"})
+
+
+@app.post("/api/trade/order")
+def trade_order():
+    payload = request.get_json(silent=True) or {}
+    action = str(payload.get("action", "")).upper()
+    if action not in ("BUY", "SELL"):
+        return jsonify({"error": "action harus BUY atau SELL"}), 400
+    try:
+        volume = float(payload.get("volume", 0.10))
+    except (ValueError, TypeError):
+        volume = 0.10
+    sl_pts = float(payload.get("sl_points", 0.0) or 0.0)
+    tp_pts = float(payload.get("tp_points", 0.0) or 0.0)
+
+    cmd = {
+        "id": int(time.time() * 1000) % 1000000,
+        "type": "OPEN",
+        "side": action,
+        "symbol": "XAUUSD",
+        "volume": volume,
+        "sl_points": sl_pts,
+        "tp_points": tp_pts,
+        "created_at": time.time(),
+    }
+    state.setdefault("pending_commands", []).append(cmd)
+
+    tick = state.get("tick") or {"bid": 4060.0, "ask": 4060.3}
+    entry_pr = tick["ask"] if action == "BUY" else tick["bid"]
+    sl_pr = (entry_pr - sl_pts) if action == "BUY" and sl_pts > 0 else ((entry_pr + sl_pts) if action == "SELL" and sl_pts > 0 else 0.0)
+    tp_pr = (entry_pr + tp_pts) if action == "BUY" and tp_pts > 0 else ((entry_pr - tp_pts) if action == "SELL" and tp_pts > 0 else 0.0)
+
+    new_pos = {
+        "ticket": cmd["id"],
+        "symbol": "XAUUSD",
+        "side": action,
+        "volume": volume,
+        "open_price": round(entry_pr, 2),
+        "current_price": round(entry_pr, 2),
+        "sl": round(sl_pr, 2),
+        "tp": round(tp_pr, 2),
+        "profit": 0.0,
+    }
+    if state.get("portfolio"):
+        state["portfolio"].setdefault("positions", []).append(new_pos)
+
+    return jsonify({"status": "ok", "command": cmd, "position": new_pos})
+
+
+@app.post("/api/trade/close")
+def trade_close():
+    payload = request.get_json(silent=True) or {}
+    ticket = payload.get("ticket")
+
+    cmd = {
+        "id": int(time.time() * 1000) % 1000000,
+        "type": "CLOSE_ONE" if ticket else "CLOSE_ALL",
+        "ticket": ticket,
+        "symbol": "XAUUSD",
+        "created_at": time.time(),
+    }
+    state.setdefault("pending_commands", []).append(cmd)
+
+    closed_count = 0
+    if state.get("portfolio") and "positions" in state["portfolio"]:
+        positions = list(state["portfolio"]["positions"])
+        tick = state.get("tick") or {"bid": 4060.0, "ask": 4060.3}
+        remaining = []
+
+        for p in positions:
+            match = (ticket is None) or (str(p.get("ticket")) == str(ticket))
+            if match:
+                exit_price = tick["bid"] if p["side"] == "BUY" else tick["ask"]
+                pnl = float(p.get("profit", 0.0))
+                if pnl == 0.0:
+                    diff = (exit_price - p["open_price"]) if p["side"] == "BUY" else (p["open_price"] - exit_price)
+                    pnl = round(diff * p["volume"] * 100.0, 2)
+
+                closed_trade = {
+                    "id": p.get("ticket") or (int(time.time() * 1000) % 1000000 + closed_count),
+                    "symbol": p["symbol"],
+                    "side": p["side"],
+                    "volume": p["volume"],
+                    "open_price": p["open_price"],
+                    "close_price": round(exit_price, 2),
+                    "sl": p.get("sl", 0.0),
+                    "tp": p.get("tp", 0.0),
+                    "profit": pnl,
+                    "pips": round(abs(exit_price - p["open_price"]), 2),
+                    "exit_reason": "Close Manual Terminal",
+                    "closed_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+                    "mode": state.get("bot_mode", "daytrade"),
+                    "status": "WIN" if pnl >= 0 else "LOSS",
+                }
+                state.setdefault("trade_history", []).insert(0, closed_trade)
+                closed_count += 1
+            else:
+                remaining.append(p)
+
+        state["portfolio"]["positions"] = remaining
+
+    return jsonify({"status": "ok", "closed_positions": closed_count})
+
+
+@app.get("/api/trade/commands")
+def trade_commands():
+    cmds = state.get("pending_commands", [])
+    state["pending_commands"] = []
+    return jsonify({"commands": cmds})
 
 
 @app.route("/api/bot", methods=["GET", "POST"])
@@ -308,7 +504,7 @@ def bot_control():
             return jsonify({"error": "mode bot tidak valid"}), 400
         if payload["enabled"]:
             received_at = state["portfolio_received_at"]
-            if (state["portfolio"] is None or time.time() - received_at > 15):
+            if (state["portfolio"] is None or time.time() - received_at > 60):
                 state["bot_enabled"] = False
                 return jsonify({"error": "menunggu koneksi EA akun demo"}), 409
         state["bot_enabled"] = payload["enabled"]
@@ -317,7 +513,7 @@ def bot_control():
 
     received_at = state["portfolio_received_at"]
     portfolio_fresh = (
-        state["portfolio"] is not None and time.time() - received_at <= 15
+        state["portfolio"] is not None and time.time() - received_at <= 60
     )
     return jsonify({
         "enabled": state["bot_enabled"],
@@ -456,6 +652,86 @@ def sinyal():
         )
         signal = None
 
+    # Multi-timeframe analysis matrix
+    tf_matrix = {}
+    for test_tf in ("M5", "M15", "H1", "H4", "D1"):
+        tf_rows = state["candles"].get(test_tf)
+        if tf_rows and len(tf_rows) >= 60:
+            tf_data = hitung(tf_rows)
+            tf_c = tf_data[-2]
+            if tf_c["sma20"] is not None and tf_c["sma50"] is not None and tf_c["rsi"] is not None and tf_c["macd_hist"] is not None:
+                tf_score = (
+                    (1 if tf_c["sma20"] > tf_c["sma50"] else -1)
+                    + (1 if tf_c["close"] > tf_c["sma50"] else -1)
+                    + (1 if tf_c["macd_hist"] > 0 else -1)
+                    + (1 if tf_c["rsi"] > 50 else -1)
+                )
+                tf_matrix[test_tf] = "BUY" if tf_score >= 2 else ("SELL" if tf_score <= -2 else "NETRAL")
+            else:
+                tf_matrix[test_tf] = "NETRAL"
+        else:
+            tf_matrix[test_tf] = "NETRAL"
+
+    htf_target = "H4" if mode in ("scalping", "daytrade") else "D1"
+    htf_align = (tf_matrix.get(htf_target) == signal) and (signal is not None)
+
+    mode_reasons = []
+    if mode == "scalping":
+        if candle.get("ema9") is not None and candle.get("ema21") is not None:
+            if candle["ema9"] > candle["ema21"]:
+                mode_reasons.append(f"Fast EMA9 ({candle['ema9']}) > EMA21 ({candle['ema21']}) konfirmasi momentum scalping buy")
+            else:
+                mode_reasons.append(f"Fast EMA9 ({candle['ema9']}) < EMA21 ({candle['ema21']}) konfirmasi momentum scalping sell")
+        if candle["rsi"] > 72 and signal == "BUY":
+            mode_reasons.append("Waspada Scalping: RSI > 72 di area jenuh beli, hindari beli di pucuk")
+        elif candle["rsi"] < 28 and signal == "SELL":
+            mode_reasons.append("Waspada Scalping: RSI < 28 di area jenuh jual, hindari jual di dasar")
+    elif mode == "daytrade":
+        if htf_align:
+            mode_reasons.append("Konfluensi Tinggi: Tren H4 searah dengan sinyal Day Trade H1")
+        else:
+            mode_reasons.append("Catatan: Tren H4 berbeda, pastikan disiplin pada batas Stop Loss")
+    elif mode == "swing":
+        mode_reasons.append("Analisa Swing: Memakai toleransi 2.0x ATR untuk menangkap gelombang tren besar")
+
+    confluence_count = abs(score)
+    if signal is not None:
+        base_pct = 70 + (confluence_count - minimum_score) * 8
+        if htf_align:
+            base_pct += 10
+        if 45 <= candle["rsi"] <= 68 and signal == "BUY":
+            base_pct += 5
+        elif 32 <= candle["rsi"] <= 55 and signal == "SELL":
+            base_pct += 5
+        confidence = min(96, max(60, base_pct))
+    else:
+        confidence = 40 if not distance_rejected else 25
+
+    sl_points = round(candle["atr"] * params["sl_atr"], 2) if candle["atr"] else 20.0
+    tp_points = round(sl_points * params["rr"], 2)
+    entry_price = ask if signal == "BUY" else (bid if signal == "SELL" else candle["close"])
+
+    balance = 10000.0
+    if state.get("portfolio") and state["portfolio"].get("balance"):
+        balance = float(state["portfolio"]["balance"])
+    risk_money = balance * (float(params["risiko_persen"]) / 100.0)
+    rec_lot = round(max(0.01, min(10.0, risk_money / (sl_points * 100.0))), 2)
+
+    ai_copilot = {
+        "confidence": confidence,
+        "confidence_level": "Sangat Tinggi" if confidence >= 85 else ("Tinggi" if confidence >= 70 else "Sedang"),
+        "confluence_score": f"{confluence_count}/4",
+        "signal": signal or "NETRAL",
+        "action": f"STRONG {signal}" if confidence >= 85 and signal else (signal or "WAIT / NETRAL"),
+        "entry_price": entry_price,
+        "sl_points": sl_points,
+        "tp_points": tp_points,
+        "recommended_lot": rec_lot,
+        "rr_ratio": f"1 : {params['rr']}",
+        "tf_matrix": tf_matrix,
+        "mode_notes": mode_reasons,
+    }
+
     return jsonify({
         "mode": mode,
         "tf": tf,
@@ -480,6 +756,7 @@ def sinyal():
         "jarak_ditolak": distance_rejected,
         "maks_jarak_sma50_atr": max_sma50_distance_atr,
         "alasan": "; ".join(reasons),
+        "ai_copilot": ai_copilot,
     })
 
 

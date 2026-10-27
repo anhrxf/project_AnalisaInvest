@@ -607,7 +607,8 @@ bool PublishPortfolio(bool bot_enabled, string bot_mode)
       if(!first)
          positions += ",";
       first = false;
-      positions += "{\"symbol\":\"" + position_symbol + "\"";
+      positions += "{\"ticket\":" + (string)ticket;
+      positions += ",\"symbol\":\"" + position_symbol + "\"";
       positions += ",\"side\":\"" + side + "\"";
       positions += ",\"volume\":" + DoubleToString(volume, 8);
       positions += ",\"open_price\":" + DoubleToString(open_price, 8);
@@ -619,6 +620,71 @@ bool PublishPortfolio(bool bot_enabled, string bot_mode)
    }
    positions += "]";
 
+   string history = "[";
+   bool first_deal = true;
+   if(HistorySelect(0, TimeCurrent()))
+   {
+      int deals_total = HistoryDealsTotal();
+      int count_h = 0;
+      for(int i = deals_total - 1; i >= 0 && count_h < 60; i--)
+      {
+         ulong deal_ticket = HistoryDealGetTicket(i);
+         if(deal_ticket == 0)
+            continue;
+         ENUM_DEAL_ENTRY entry = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal_ticket, DEAL_ENTRY);
+         if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY && entry != DEAL_ENTRY_INOUT)
+            continue;
+         string deal_sym = HistoryDealGetString(deal_ticket, DEAL_SYMBOL);
+         if(deal_sym != "" && deal_sym != Sym)
+            continue;
+
+         ENUM_DEAL_TYPE deal_type = (ENUM_DEAL_TYPE)HistoryDealGetInteger(deal_ticket, DEAL_TYPE);
+         string side = (deal_type == DEAL_TYPE_BUY) ? "SELL" : "BUY";
+         double vol = HistoryDealGetDouble(deal_ticket, DEAL_VOLUME);
+         double close_pr = HistoryDealGetDouble(deal_ticket, DEAL_PRICE);
+         double profit = HistoryDealGetDouble(deal_ticket, DEAL_PROFIT) +
+                         HistoryDealGetDouble(deal_ticket, DEAL_COMMISSION) +
+                         HistoryDealGetDouble(deal_ticket, DEAL_SWAP);
+         datetime deal_time = (datetime)HistoryDealGetInteger(deal_ticket, DEAL_TIME);
+         string deal_comment = HistoryDealGetString(deal_ticket, DEAL_COMMENT);
+         long pos_id = HistoryDealGetInteger(deal_ticket, DEAL_POSITION_ID);
+
+         double open_pr = close_pr;
+         for(int j = 0; j < deals_total; j++)
+         {
+            ulong in_ticket = HistoryDealGetTicket(j);
+            if(HistoryDealGetInteger(in_ticket, DEAL_POSITION_ID) == pos_id)
+            {
+               if((ENUM_DEAL_ENTRY)HistoryDealGetInteger(in_ticket, DEAL_ENTRY) == DEAL_ENTRY_IN)
+               {
+                  open_pr = HistoryDealGetDouble(in_ticket, DEAL_PRICE);
+                  break;
+               }
+            }
+         }
+
+         if(!first_deal)
+            history += ",";
+         first_deal = false;
+         history += "{\"id\":" + (string)deal_ticket;
+         history += ",\"symbol\":\"" + (deal_sym == "" ? Sym : deal_sym) + "\"";
+         history += ",\"side\":\"" + side + "\"";
+         history += ",\"volume\":" + DoubleToString(vol, 2);
+         history += ",\"open_price\":" + DoubleToString(open_pr, 2);
+         history += ",\"close_price\":" + DoubleToString(close_pr, 2);
+         history += ",\"sl\":0.0";
+         history += ",\"tp\":0.0";
+         history += ",\"profit\":" + DoubleToString(profit, 2);
+         history += ",\"pips\":" + DoubleToString(MathAbs(close_pr - open_pr), 2);
+         history += ",\"exit_reason\":\"" + (deal_comment == "" ? "MT5 Deal" : deal_comment) + "\"";
+         history += ",\"closed_at\":\"" + TimeToString(deal_time, TIME_DATE|TIME_SECONDS) + "\"";
+         history += ",\"status\":\"" + (profit >= 0 ? "WIN" : "LOSS") + "\"";
+         history += "}";
+         count_h++;
+      }
+   }
+   history += "]";
+
    string json = "{\"is_demo\":true";
    json += ",\"bot_enabled\":" + (bot_enabled ? "true" : "false");
    json += ",\"bot_mode\":\"" + bot_mode + "\"";
@@ -629,7 +695,8 @@ bool PublishPortfolio(bool bot_enabled, string bot_mode)
    json += ",\"currency\":\"" + AccountInfoString(ACCOUNT_CURRENCY) + "\"";
    json += ",\"contract_size\":" +
            DoubleToString(SymbolInfoDouble(Sym, SYMBOL_TRADE_CONTRACT_SIZE), 8);
-   json += ",\"positions\":" + positions + "}";
+   json += ",\"positions\":" + positions;
+   json += ",\"history\":" + history + "}";
 
    char request[];
    char response[];
@@ -1236,6 +1303,83 @@ void DeletePositionPlan(ulong ticket)
    }
 }
 
+void ExecutePendingCommands()
+{
+   char request[];
+   char response[];
+   string response_headers;
+   ResetLastError();
+   int status = WebRequest("GET", "http://127.0.0.1:5000/api/trade/commands",
+                           "", 2000, request, response, response_headers);
+   if(status != 200)
+      return;
+
+   string json = CharArrayToString(response, 0, -1, CP_UTF8);
+   if(StringFind(json, "\"commands\":[]") >= 0 || StringFind(json, "\"commands\": []") >= 0)
+      return;
+
+   if(StringFind(json, "\"CLOSE_ALL\"") >= 0)
+   {
+      Print("Menerima perintah TUTUP SEMUA POSISI dari XAU Terminal.");
+      trade.SetExpertMagicNumber(MagicNumber);
+      for(int i = PositionsTotal() - 1; i >= 0; i--)
+      {
+         ulong t = PositionGetTicket(i);
+         if(t != 0 && PositionGetString(POSITION_SYMBOL) == Sym)
+         {
+            trade.PositionClose(t);
+         }
+      }
+      return;
+   }
+
+   if(StringFind(json, "\"CLOSE_ONE\"") >= 0)
+   {
+      string ticket_str = JsonField(json, "ticket");
+      ulong t = (ulong)StringToInteger(ticket_str);
+      if(t != 0)
+      {
+         PrintFormat("Menerima perintah TUTUP POSISI #%I64u dari XAU Terminal.", t);
+         trade.SetExpertMagicNumber(MagicNumber);
+         trade.PositionClose(t);
+      }
+      return;
+   }
+
+   if(StringFind(json, "\"OPEN\"") >= 0)
+   {
+      string side = JsonField(json, "side");
+      double volume = 0.10;
+      JsonNumber(json, "volume", volume);
+      double sl_pts = 0.0;
+      JsonNumber(json, "sl_points", sl_pts);
+      double tp_pts = 0.0;
+      JsonNumber(json, "tp_points", tp_pts);
+
+      trade.SetExpertMagicNumber(MagicNumber);
+      trade.SetDeviationInPoints((ulong)Deviation);
+      trade.SetTypeFillingBySymbol(Sym);
+
+      double entry = (side == "BUY") ? SymbolInfoDouble(Sym, SYMBOL_ASK) : SymbolInfoDouble(Sym, SYMBOL_BID);
+      double sl = 0.0;
+      double tp = 0.0;
+      if(sl_pts > 0.0)
+         sl = (side == "BUY") ? entry - sl_pts : entry + sl_pts;
+      if(tp_pts > 0.0)
+         tp = (side == "BUY") ? entry + tp_pts : entry - tp_pts;
+
+      string order_comment = "Manual Terminal";
+      bool res = false;
+      if(side == "BUY")
+         res = trade.Buy(volume, Sym, entry, sl, tp, order_comment);
+      else if(side == "SELL")
+         res = trade.Sell(volume, Sym, entry, sl, tp, order_comment);
+
+      PrintFormat("Eksekusi order manual %s %.2f lot retcode=%u (%s)",
+                  side, volume, trade.ResultRetcode(), trade.ResultRetcodeDescription());
+   }
+}
+
 void OnTimer()
 {
    if(AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO)
@@ -1244,6 +1388,7 @@ void OnTimer()
       ExpertRemove();
       return;
    }
+   ExecutePendingCommands();
    bool bot_enabled = false;
    string requested_mode = active_mode;
    bool control_available = ReadBotControl(bot_enabled, requested_mode);
