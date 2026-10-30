@@ -23,7 +23,7 @@
         <!-- Integrated Bot Control & Mode Selector -->
         <div class="bot-quick-bar">
           <div class="bot-mode-wrap">
-            <select id="bot-mode" class="bot-mode-select" disabled>
+            <select id="bot-mode" class="bot-mode-select" title="Pilih Mode Trading (Scalping M15 / Day Trade H1 / Swing H4)">
               <option value="scalping">Scalping (M15)</option>
               <option value="daytrade" selected>Day Trade (H1)</option>
               <option value="swing">Swing (H4)</option>
@@ -48,15 +48,15 @@
     <main class="terminal-main">
       <section class="quote-strip" aria-label="Harga dan ringkasan XAUUSD">
         <article class="quote-primary">
-          <span class="quote-label">XAUUSD · GOLD SPOT</span>
+          <span class="quote-label">XAUUSD Gold Spot</span>
           <strong id="last-price">—</strong>
           <span id="price-change" class="quote-change">Menunggu data terminal</span>
         </article>
-        <article class="quote-stat"><span>BID</span><strong id="bid-price">—</strong></article>
-        <article class="quote-stat"><span>ASK</span><strong id="ask-price">—</strong></article>
-        <article class="quote-stat"><span>SPREAD</span><strong id="spread-value">—</strong></article>
-        <article class="quote-stat"><span>HIGH BAR</span><strong id="high-price">—</strong></article>
-        <article class="quote-stat"><span>LOW BAR</span><strong id="low-price">—</strong></article>
+        <article class="quote-stat"><span>Bid</span><strong id="bid-price">—</strong></article>
+        <article class="quote-stat"><span>Ask</span><strong id="ask-price">—</strong></article>
+        <article class="quote-stat"><span>Spread</span><strong id="spread-value">—</strong></article>
+        <article class="quote-stat"><span>Tertinggi</span><strong id="high-price">—</strong></article>
+        <article class="quote-stat"><span>Terendah</span><strong id="low-price">—</strong></article>
       </section>
 
       <section class="terminal-workspace">
@@ -136,7 +136,7 @@
           </div>
 
           <div class="watch-account-card">
-            <span>CONNECTION</span>
+            <span>Koneksi Terminal</span>
             <strong id="watch-connection">Menunggu feed</strong>
             <small id="watch-updated">Belum diperbarui</small>
           </div>
@@ -147,8 +147,8 @@
             <div class="chart-toolbar">
               <div class="chart-symbol"><span class="symbol-badge">XAU</span><div><strong id="chart-symbol">XAUUSD</strong><small id="chart-time-label">TradingView Live</small></div></div>
               <div class="chart-mode-group" role="group" aria-label="Sumber Grafik">
-                <button type="button" class="chart-mode-btn active" id="btn-chart-tv" data-chart-mode="tv">TradingView Live</button>
-                <button type="button" class="chart-mode-btn" id="btn-chart-mt5" data-chart-mode="mt5">Feed MT5</button>
+                <button type="button" class="chart-mode-btn active" id="btn-chart-mt5" data-chart-mode="mt5">Feed MT5</button>
+                <button type="button" class="chart-mode-btn" id="btn-chart-tv" data-chart-mode="tv">TradingView Live</button>
               </div>
               <div class="timeframe-picker" role="group" aria-label="Timeframe chart">
                 <button data-timeframe="M1" type="button">M1</button>
@@ -159,11 +159,12 @@
                 <button data-timeframe="H4" type="button">H4</button>
                 <button data-timeframe="D1" type="button">D1</button>
               </div>
-              <div class="price-zoom-controls" id="price-zoom-controls" role="group" aria-label="Zoom vertikal harga" style="display: none;">
+              <div class="price-zoom-controls" id="price-zoom-controls" role="group" aria-label="Zoom vertikal harga" style="display: inline-flex;">
                 <button id="chart-price-zoom-in" type="button" aria-label="Perbesar skala harga" title="Zoom vertikal masuk">＋</button>
                 <button id="chart-price-zoom-out" type="button" aria-label="Perkecil skala harga" title="Zoom vertikal keluar">−</button>
               </div>
               <button class="secondary-button chart-refresh" id="chart-refresh" type="button">Perbarui</button>
+              <button class="secondary-button chart-fullscreen-btn" id="btn-chart-fullscreen" type="button" title="Maksimalkan Grafik Layar Penuh">⛶ Layar Penuh</button>
             </div>
             <div class="indicator-legend" id="indicator-legend">
               <span class="legend-price" id="legend-price">XAUUSD —</span>
@@ -179,11 +180,10 @@
                 </svg>
               </div>
 
-              <!-- Floating Active Positions & TP/SL HUD Overlay -->
-              <div class="chart-position-overlay" id="chart-position-overlay">
+              <!-- Floating Active Positions & TP/SL HUD Overlay (hidden to ensure clean, unobstructed chart) -->
+              <div class="chart-position-overlay" id="chart-position-overlay" style="display: none;">
                 <div class="position-overlay-header">
                   <div class="overlay-title-group">
-                    <span class="live-pulse"></span>
                     <strong class="overlay-title">POSISI AKTIF &amp; LEVEL TP / SL</strong>
                     <span class="overlay-badge" id="overlay-positions-count">0 Posisi</span>
                   </div>
@@ -194,8 +194,7 @@
                 </div>
                 <div class="position-overlay-cards" id="position-overlay-cards">
                   <div class="pos-hud-empty">
-                    <span class="empty-icon">⚪</span>
-                    <span>Tidak ada posisi aktif saat ini · Menunggu sinyal analisa</span>
+                    <span>Tidak ada posisi aktif saat ini</span>
                   </div>
                 </div>
               </div>
@@ -215,8 +214,7 @@
           <article class="terminal-panel portfolio-panel toolbox-dock">
             <div class="portfolio-heading">
               <div class="toolbox-header-left">
-                <p class="eyebrow">AKUN DEMO MT5</p>
-                <h2>Terminal Toolbox</h2>
+                <h2>Akun Demo MetaTrader 5</h2>
               </div>
               <div class="portfolio-balance-grid compact">
                 <div><span>Saldo</span><strong id="portfolio-balance">—</strong></div>
@@ -224,22 +222,25 @@
                 <div><span>Margin</span><strong id="portfolio-margin">—</strong></div>
                 <div><span>Margin bebas</span><strong id="portfolio-free-margin">—</strong></div>
               </div>
-              <span id="portfolio-connection" class="portfolio-state offline">Menunggu EA</span>
+              <div class="toolbox-header-actions">
+                <span id="portfolio-connection" class="portfolio-state offline">Menunggu EA</span>
+                <button type="button" class="toolbox-collapse-btn" id="btn-toolbox-collapse" title="Ciutkan / Buka Toolbox">▾</button>
+              </div>
             </div>
 
             <!-- Tab Navigation Bar -->
             <div class="toolbox-nav" role="tablist">
               <button type="button" class="toolbox-tab active" data-tab="positions" id="btn-tab-positions">
-                📋 Posisi Terbuka <span class="tab-badge" id="tab-badge-positions">0</span>
+                Posisi Terbuka <span class="tab-badge" id="tab-badge-positions">0</span>
               </button>
               <button type="button" class="toolbox-tab" data-tab="history" id="btn-tab-history">
-                📜 Riwayat Trading <span class="tab-badge" id="tab-badge-history">0</span>
+                Riwayat Transaksi <span class="tab-badge" id="tab-badge-history">0</span>
               </button>
               <button type="button" class="toolbox-tab" data-tab="analytics" id="btn-tab-analytics">
-                📊 Statistik &amp; Performa
+                Statistik Akun
               </button>
               <button type="button" class="toolbox-tab" data-tab="logs" id="btn-tab-logs">
-                📝 Log Eksekusi &amp; Sinyal
+                Jurnal Log
               </button>
             </div>
 
@@ -276,22 +277,22 @@
             <div class="toolbox-tab-panel" id="tab-content-history" style="display: none;">
               <div class="history-metrics-row">
                 <div class="hist-metric-card">
-                  <span>TOTAL TRANSAKSI</span>
+                  <span>Total Transaksi</span>
                   <strong id="history-total-trades">—</strong>
                   <small id="history-win-loss-split">0W / 0L</small>
                 </div>
                 <div class="hist-metric-card">
-                  <span>WIN RATE</span>
+                  <span>Tingkat Kemenangan</span>
                   <strong id="history-win-rate">—</strong>
                   <small>Akurasi strategi</small>
                 </div>
                 <div class="hist-metric-card">
-                  <span>NET PROFIT / LOSS</span>
+                  <span>Laba Bersih</span>
                   <strong id="history-total-profit">—</strong>
                   <small id="history-pnl-status">Net P/L</small>
                 </div>
                 <div class="hist-metric-card">
-                  <span>PROFIT FACTOR</span>
+                  <span>Faktor Profit</span>
                   <strong id="history-profit-factor">—</strong>
                   <small>Gross Profit / Gross Loss</small>
                 </div>
@@ -303,8 +304,8 @@
                   <button type="button" class="hist-filter-btn" data-filter="loss">Kalah (Loss)</button>
                 </div>
                 <div class="hist-actions">
-                  <button type="button" class="secondary-button" id="btn-export-csv" title="Unduh CSV riwayat transaksi">📥 Ekspor CSV</button>
-                  <button type="button" class="secondary-button" id="btn-refresh-history" title="Perbarui riwayat">↻ Segarkan</button>
+                  <button type="button" class="secondary-button" id="btn-export-csv" title="Unduh CSV riwayat transaksi">Ekspor CSV</button>
+                  <button type="button" class="secondary-button" id="btn-refresh-history" title="Perbarui riwayat">Segarkan</button>
                 </div>
               </div>
               <div class="positions-table-wrap">
@@ -335,32 +336,32 @@
             <div class="toolbox-tab-panel" id="tab-content-analytics" style="display: none;">
               <div class="analytics-grid">
                 <div class="analytics-card">
-                  <span class="a-label">RATA-RATA PROFIT TRANSAKSI</span>
+                  <span class="a-label">Rata-rata Laba Transaksi</span>
                   <strong class="a-val" id="analytics-avg-profit">$0.00</strong>
                   <small class="a-sub">Expected return per trade</small>
                 </div>
                 <div class="analytics-card">
-                  <span class="a-label">PROFIT TERBESAR (MAX WIN)</span>
+                  <span class="a-label">Laba Terbesar</span>
                   <strong class="a-val positive" id="analytics-max-win">$0.00</strong>
-                  <small class="a-sub">Single trade reward puncak</small>
+                  <small class="a-sub">Reward transaksi puncak</small>
                 </div>
                 <div class="analytics-card">
-                  <span class="a-label">RUGI TERBESAR (MAX LOSS)</span>
+                  <span class="a-label">Rugi Terbesar</span>
                   <strong class="a-val negative" id="analytics-max-loss">$0.00</strong>
                   <small class="a-sub">Terkontrol oleh Stop Loss</small>
                 </div>
                 <div class="analytics-card">
-                  <span class="a-label">BATAS RISIKO PER ENTRY</span>
+                  <span class="a-label">Batas Risiko per Transaksi</span>
                   <strong class="a-val" id="analytics-risk-limit">0.25%</strong>
                   <small class="a-sub">Maksimal risiko modal per trade</small>
                 </div>
                 <div class="analytics-card">
-                  <span class="a-label">MAX LOSS HARIAN</span>
+                  <span class="a-label">Batas Rugi Harian</span>
                   <strong class="a-val" id="analytics-max-daily-loss">1.0%</strong>
                   <small class="a-sub">Circuit breaker otomatis</small>
                 </div>
                 <div class="analytics-card">
-                  <span class="a-label">MAX CONSECUTIVE LOSS</span>
+                  <span class="a-label">Maks Rugi Beruntun</span>
                   <strong class="a-val" id="analytics-max-consecutive">3x</strong>
                   <small class="a-sub">Stop trading jika kena SL beruntun</small>
                 </div>
@@ -381,17 +382,17 @@
         </div>
 
         <aside class="terminal-panel analysis-panel">
-          <div class="analysis-panel-heading"><div><p class="eyebrow">ORDER &amp; SIGNALS</p><h2>Eksekusi &amp; Analisa</h2></div><span id="trend-badge" class="trend-badge neutral">Netral</span></div>
+          <div class="analysis-panel-heading"><div><h2>Eksekusi &amp; Analisa Pasar</h2></div><span id="trend-badge" class="trend-badge neutral">Netral</span></div>
 
           <!-- Trade Execution: Open & Close Orders -->
           <div class="trade-exec-card">
             <div class="trade-exec-header">
-              <span class="trade-exec-title">EKSEKUSI TRADING MT5</span>
-              <span class="exec-badge live" id="exec-status-badge">One-Click MT5</span>
+              <span class="trade-exec-title">Eksekusi Order MT5</span>
+              <span class="exec-badge live" id="exec-status-badge">Langsung ke MT5</span>
             </div>
             <div class="trade-exec-inputs">
               <div class="exec-lot-row">
-                <label>Lot Size</label>
+                <label>Ukuran Lot</label>
                 <div class="lot-stepper">
                   <button type="button" class="lot-btn" id="btn-lot-minus">−</button>
                   <input type="number" id="trade-lot" value="0.10" min="0.01" step="0.01">
@@ -404,31 +405,30 @@
               </div>
             </div>
             <div class="trade-exec-buttons">
-              <button type="button" class="btn-trade-open buy" id="btn-trade-buy" title="Buka Posisi BUY di MT5">
-                <div class="btn-trade-title">▲ BUY</div>
+              <button type="button" class="btn-trade-open buy" id="btn-trade-buy" title="Buka Posisi Beli di MT5">
+                <div class="btn-trade-title">Beli (Ask)</div>
                 <div class="btn-trade-price" id="trade-ask-price">—</div>
               </button>
-              <button type="button" class="btn-trade-open sell" id="btn-trade-sell" title="Buka Posisi SELL di MT5">
-                <div class="btn-trade-title">▼ SELL</div>
+              <button type="button" class="btn-trade-open sell" id="btn-trade-sell" title="Buka Posisi Jual di MT5">
+                <div class="btn-trade-title">Jual (Bid)</div>
                 <div class="btn-trade-price" id="trade-bid-price">—</div>
               </button>
             </div>
             <div class="trade-exec-close-row">
               <button type="button" class="btn-trade-close" id="btn-trade-close-all" title="Tutup Semua Posisi Terbuka di MT5">
-                ✕ TUTUP SEMUA POSISI (<span id="close-all-count">0</span>)
+                Tutup Semua Posisi (<span id="close-all-count">0</span>)
               </button>
             </div>
             <div class="trade-exec-feedback" id="trade-exec-feedback">Siap mengirim order XAUUSD ke MetaTrader 5</div>
           </div>
 
-          <!-- AI Copilot & Multi-TF Confluence Intelligence -->
+          <!-- Multi-TF Confluence & Strategy Intelligence -->
           <div class="ai-copilot-card">
             <div class="ai-copilot-header">
               <div class="ai-title-wrap">
-                <span class="ai-brain-pulse"></span>
-                <strong class="ai-title">AI COPILOT ANALYSER</strong>
+                <strong class="ai-title">Konfluensi Tren &amp; Rekomendasi</strong>
               </div>
-              <span class="ai-conf-badge" id="ai-conf-badge">85% TINGGI</span>
+              <span class="ai-conf-badge" id="ai-conf-badge">Konfluensi Tinggi</span>
             </div>
 
             <!-- Multi-Timeframe Matrix -->
@@ -440,10 +440,10 @@
               <div class="tf-pill" id="tf-pill-d1"><span>D1</span><b class="neutral">●</b></div>
             </div>
 
-            <!-- AI Recommendation & Levels -->
+            <!-- Recommendation & Levels -->
             <div class="ai-rec-box">
               <div class="ai-rec-top">
-                <strong class="ai-rec-action" id="ai-rec-action">WAIT / NETRAL</strong>
+                <strong class="ai-rec-action" id="ai-rec-action">Menunggu Konfirmasi</strong>
                 <small class="ai-rec-mode" id="ai-rec-mode">Day Trade · H1</small>
               </div>
               <div class="ai-rec-grid">
@@ -454,9 +454,9 @@
               </div>
             </div>
 
-            <!-- Auto-Fill AI Recommendation Button -->
-            <button type="button" class="btn-apply-ai" id="btn-apply-ai" title="Terapkan lot, SL & TP rekomendasi AI ke form order di atas">
-              ⚡ Terapkan Rekomendasi AI
+            <!-- Auto-Fill Recommendation Button -->
+            <button type="button" class="btn-apply-ai" id="btn-apply-ai" title="Terapkan lot, SL & TP rekomendasi ke form order di atas">
+              Terapkan Parameter Rekomendasi
             </button>
           </div>
 
@@ -472,8 +472,8 @@
           <!-- Daily Pivot Points for Gold -->
           <div class="pivot-points-card">
             <div class="pivot-header">
-              <span class="pivot-title">TINGKAT PIVOT HARIAN (S/R)</span>
-              <span class="pivot-badge">Daily Classic</span>
+              <span class="pivot-title">Tingkat Pivot Harian (S/R)</span>
+              <span class="pivot-badge">Klasik Harian</span>
             </div>
             <div class="pivot-grid">
               <div class="pivot-row resistance"><span>Resistansi 2 (R2)</span><strong id="pivot-r2">—</strong></div>
@@ -484,8 +484,8 @@
             </div>
           </div>
 
-          <div class="signal-card"><span class="signal-label">ALASAN SINYAL BUY / SELL</span><strong id="trend-title">Menunggu data</strong><div id="trend-description" class="signal-explanation">Buka terminal MetaTrader 5 yang sudah login dan pastikan simbol XAUUSD tersedia pada broker.</div></div>
-          <div class="symbol-details"><p class="eyebrow">SPESIFIKASI SIMBOL</p><div><span>Digits</span><strong id="symbol-digits">—</strong></div><div><span>Point</span><strong id="symbol-point">—</strong></div><div><span>Contract size</span><strong id="contract-size">—</strong></div><div><span>Currency</span><strong id="currency">—</strong></div></div>
+          <div class="signal-card"><span class="signal-label">Alasan &amp; Kondisi Sinyal</span><strong id="trend-title">Menunggu data</strong><div id="trend-description" class="signal-explanation">Buka terminal MetaTrader 5 yang sudah login dan pastikan simbol XAUUSD tersedia pada broker.</div></div>
+          <div class="symbol-details"><p class="eyebrow">Spesifikasi Simbol</p><div><span>Digits</span><strong id="symbol-digits">—</strong></div><div><span>Point</span><strong id="symbol-point">—</strong></div><div><span>Contract size</span><strong id="contract-size">—</strong></div><div><span>Currency</span><strong id="currency">—</strong></div></div>
         </aside>
       </section>
 

@@ -502,14 +502,14 @@ def bot_control():
             mode = "daytrade"
         if mode not in ("scalping", "daytrade", "swing"):
             return jsonify({"error": "mode bot tidak valid"}), 400
+        state["bot_mode"] = mode
+        state["bot_mode_configured"] = True
         if payload["enabled"]:
             received_at = state["portfolio_received_at"]
             if (state["portfolio"] is None or time.time() - received_at > 60):
                 state["bot_enabled"] = False
                 return jsonify({"error": "menunggu koneksi EA akun demo"}), 409
         state["bot_enabled"] = payload["enabled"]
-        state["bot_mode"] = mode
-        state["bot_mode_configured"] = True
 
     received_at = state["portfolio_received_at"]
     portfolio_fresh = (
@@ -596,7 +596,10 @@ def sinyal():
         else "SELL" if score <= -minimum_score
         else None
     )
-    max_sma50_distance_atr = 3.0
+    try:
+        max_sma50_distance_atr = float(request.args.get("maks_jarak_atr", 7.0))
+    except (ValueError, TypeError):
+        max_sma50_distance_atr = 7.0
     sma50_distance_atr = (
         abs(candle["close"] - candle["sma50"]) / candle["atr"]
         if candle["atr"] > 0 else None

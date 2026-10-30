@@ -382,10 +382,11 @@ function renderStrategySignal() {
     },
   ] : null;
   const score = components ? components.reduce((sum, item) => sum + item.value, 0) : null;
+  const maxDistance = Number(signal?.maks_jarak_sma50_atr) || 7.0;
   const distanceAtr = atr > 0 ? Math.abs(closeGap) / atr : null;
   const distanceRejected = signal?.jarak_ditolak === true
     || distanceAtr === null
-    || distanceAtr > 3;
+    || distanceAtr > maxDistance;
   const entryAllowed = signal?.entry_allowed !== false && !distanceRejected;
   const localSignal = entryAllowed
     ? score >= minScore ? "BUY" : score <= -minScore ? "SELL" : null
@@ -420,7 +421,7 @@ function renderStrategySignal() {
   const conclusion = isStale
     ? "Data candle sudah lama; EA menolak entry dari sinyal ini."
     : distanceRejected
-      ? `Entry ditolak agar tidak mengejar harga: ${distanceDescription}; batas maksimum 3 ATR.`
+      ? `Entry ditolak agar tidak mengejar harga: ${distanceDescription}; batas maksimum ${maxDistance} ATR.`
     : direction
       ? `${direction}: ${supporting.length} kondisi mendukung (${supporting.join(", ")}); ${opposing.length} berlawanan${opposing.length ? ` (${opposing.join(", ")})` : ""}. Skor ${score} mencapai ambang ±${minScore}.`
       : `Belum entry: skor ${score} belum mencapai ambang ±${minScore}; perlu sedikitnya ${minScore} poin searah.`;
@@ -582,26 +583,26 @@ function renderChart(candles, indicators, digits, positions = []) {
   const scaledLower = priceCenter - scaledPriceSpan / 2;
   const scaledUpper = priceCenter + scaledPriceSpan / 2;
   const width = 1000;
-  const plotWidth = 920;
-  const height = 360;
+  const plotWidth = 915;
+  const height = 500;
   const topPadding = 20;
-  const bottomPadding = 22;
+  const bottomPadding = 24;
   const priceHeight = height - topPadding - bottomPadding;
   const xStep = plotWidth / visible.length;
-  const candleWidth = Math.max(1.5, Math.min(7, xStep * 0.58));
+  const candleWidth = Math.max(2, Math.min(8.5, xStep * 0.62));
   const y = (price) => topPadding
     + ((scaledUpper - price) / (scaledUpper - scaledLower)) * priceHeight;
   const candlesSvg = visible.map((candle, index) => {
     const center = (index + 0.5) * xStep;
     const isUp = candle.close >= candle.open;
-    const color = isUp ? "#24aa9a" : "#f05b62";
+    const color = isUp ? "#10b981" : "#ef4444";
     const bodyTop = y(Math.max(candle.open, candle.close));
     const bodyHeight = Math.max(1, Math.abs(y(candle.open) - y(candle.close)));
-    const tooltip = `${formatTimestamp(candle.time)} WIB · O ${formatNumber(candle.open, digits)} · H ${formatNumber(candle.high, digits)} · L ${formatNumber(candle.low, digits)} · C ${formatNumber(candle.close, digits)} · Volume ${formatNumber(candle.volume, 0)}`;
+    const tooltip = `${formatTimestamp(candle.time)} WIB · O ${formatNumber(candle.open, digits)} · H ${formatNumber(candle.high, digits)} · L ${formatNumber(candle.low, digits)} · C ${formatNumber(candle.close, digits)} · Vol ${formatNumber(candle.volume, 0)}`;
     return `<g stroke="${color}" fill="${color}">
       <title>${escapeHtml(tooltip)}</title>
-      <line x1="${center}" x2="${center}" y1="${y(candle.high)}" y2="${y(candle.low)}" stroke-width="1"/>
-      <rect x="${center - candleWidth / 2}" y="${bodyTop}" width="${candleWidth}" height="${bodyHeight}" rx=".6"/>
+      <line x1="${center}" x2="${center}" y1="${y(candle.high)}" y2="${y(candle.low)}" stroke-width="1.2"/>
+      <rect x="${center - candleWidth / 2}" y="${bodyTop}" width="${candleWidth}" height="${bodyHeight}" rx=".5"/>
     </g>`;
   }).join("");
   const makeAverageLine = (period, color) => {
@@ -613,25 +614,25 @@ function renderChart(candles, indicators, digits, positions = []) {
         .reduce((sum, candle) => sum + candle.close, 0) / period;
       return `${(index + 0.5) * xStep},${y(average)}`;
     }).filter(Boolean);
-    return `<polyline points="${points.join(" ")}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+    return `<polyline points="${points.join(" ")}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
   };
   const grid = [0, 1, 2, 3, 4, 5, 6].map((index) => {
     const level = scaledUpper - ((scaledUpper - scaledLower) * index) / 6;
     const gridY = topPadding + (priceHeight * index) / 6;
-    return `<g><line x1="0" x2="${plotWidth}" y1="${gridY}" y2="${gridY}" stroke="#303030" stroke-width="1" stroke-dasharray="5 5" vector-effect="non-scaling-stroke"/><text x="${width - 8}" y="${gridY + 4}" fill="#b7b7b7" text-anchor="end" font-size="11">${formatNumber(level, digits)}</text></g>`;
+    return `<g><line x1="0" x2="${plotWidth}" y1="${gridY}" y2="${gridY}" stroke="#1c2534" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/><text x="${width - 8}" y="${gridY + 4}" fill="#7c8ba1" text-anchor="end" font-family="'SF Mono', 'Roboto Mono', Consolas, monospace" font-size="10.5">${formatNumber(level, digits)}</text></g>`;
   }).join("");
   const maxVolume = Math.max(...visible.map((item) => item.volume), 1);
   const volumeBars = visible.map((candle, index) => {
-    const barHeight = (candle.volume / maxVolume) * 42;
-    const color = candle.close >= candle.open ? "#24aa9a55" : "#f05b6255";
+    const barHeight = (candle.volume / maxVolume) * 55;
+    const color = candle.close >= candle.open ? "rgba(16, 185, 129, 0.25)" : "rgba(239, 68, 68, 0.25)";
     return `<rect x="${(index + 0.5) * xStep - candleWidth / 2}" y="${height - barHeight}" width="${candleWidth}" height="${barHeight}" fill="${color}"/>`;
   }).join("");
   const positionLevels = chartPositions.flatMap((position) => {
     const side = position.side;
     const lineLevels = [
-      { name: "ENTRY", price: Number(position.open_price), color: "#e2c276" },
-      { name: "SL", price: Number(position.sl), color: "#fa7581" },
-      { name: "TP", price: Number(position.tp), color: "#46d6a3" },
+      { name: "ENTRY", price: Number(position.open_price), color: "#f59e0b" },
+      { name: "SL", price: Number(position.sl), color: "#ef4444" },
+      { name: "TP", price: Number(position.tp), color: "#10b981" },
     ].filter((level) => Number.isFinite(level.price) && level.price > 0);
     return lineLevels.map((level) => {
       const priceY = y(level.price);
@@ -644,14 +645,17 @@ function renderChart(candles, indicators, digits, positions = []) {
     });
   }).sort((left, right) => left.labelY - right.labelY);
   const positionLines = positionLevels.map((level) => {
-      return `<line x1="0" x2="${plotWidth}" y1="${level.lineY}" y2="${level.lineY}" stroke="${level.color}" stroke-width="1.2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`;
+      return `<line x1="0" x2="${plotWidth}" y1="${level.lineY}" y2="${level.lineY}" stroke="${level.color}" stroke-width="1.3" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`;
   }).join("");
   const positionDescriptions = chartPositions.map((position) => {
     const entry = positionLevels.find((level) =>
       level.side === position.side && level.name === "ENTRY");
     if (!entry) return "";
-    const color = position.side === "BUY" ? "#46d6a3" : "#fa7581";
-    return `<text x="8" y="${Math.max(topPadding + 10, entry.lineY - 4)}" fill="${color}" font-size="8.5" font-weight="700">${escapeHtml(`${position.side} ${formatNumber(position.volume, 2)} Lot @ ${formatNumber(position.open_price)} | P/L: ${formatNumber(position.profit, 2)} USD`)}</text>`;
+    const color = position.side === "BUY" ? "#10b981" : "#ef4444";
+    return `<g class="position-label-pill">
+      <rect x="10" y="${Math.max(topPadding + 2, entry.lineY - 15)}" width="280" height="18" rx="3" fill="#0b0f17" fill-opacity="0.9" stroke="${color}" stroke-width="1"/>
+      <text x="16" y="${Math.max(topPadding + 14, entry.lineY - 2)}" fill="${color}" font-family="'SF Mono', 'Roboto Mono', Consolas, monospace" font-size="10" font-weight="700">${escapeHtml(`${position.side} ${formatNumber(position.volume, 2)} Lot @ ${formatNumber(position.open_price)} | P/L: ${formatNumber(position.profit, 2)} USD`)}</text>
+    </g>`;
   }).join("");
   const hasCurrentPrice = Number.isFinite(currentPrice) && currentPrice > 0;
   const axisLabels = [
@@ -660,76 +664,87 @@ function renderChart(candles, indicators, digits, positions = []) {
       ? [{
         name: "PRICE",
         price: currentPrice,
-        color: "#24aa9a",
+        color: "#06b6d4",
         lineY: y(currentPrice),
         labelY: y(currentPrice),
         isCurrentPrice: true,
       }]
       : []),
   ].sort((left, right) => left.lineY - right.lineY);
-  const axisLabelGap = 13;
+  const axisLabelGap = 16;
   axisLabels.forEach((label, index) => {
-    label.labelY = Math.max(topPadding + 7, label.lineY);
+    label.labelY = Math.max(topPadding + 8, label.lineY);
     if (index > 0) {
       label.labelY = Math.max(label.labelY, axisLabels[index - 1].labelY + axisLabelGap);
     }
   });
   if (axisLabels.length) {
-    const overflow = axisLabels.at(-1).labelY - (height - bottomPadding - 7);
+    const overflow = axisLabels.at(-1).labelY - (height - bottomPadding - 8);
     if (overflow > 0) {
       axisLabels.forEach((label) => { label.labelY -= overflow; });
     }
   }
   const currentPriceLine = hasCurrentPrice
-    ? `<line x1="0" x2="${plotWidth}" y1="${y(currentPrice)}" y2="${y(currentPrice)}" stroke="#25a99a" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>`
+    ? `<line x1="0" x2="${plotWidth}" y1="${y(currentPrice)}" y2="${y(currentPrice)}" stroke="#06b6d4" stroke-width="1.2" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>`
     : "";
   const axisPriceTags = axisLabels.map((label) => {
     const text = label.isCurrentPrice
       ? formatNumber(label.price, digits)
-      : `${label.name === "OPEN" ? label.side : label.name} ${formatNumber(label.price, digits)}`;
-    const tagY = label.labelY - (label.isCurrentPrice ? 7 : 6);
-    const tagHeight = label.isCurrentPrice ? 14 : 12;
+      : `${label.name} ${formatNumber(label.price, digits)}`;
+    const tagY = label.labelY - 8;
+    const tagHeight = 16;
+    const bgColor = label.isCurrentPrice ? "#06b6d4" : "#101622";
+    const textColor = label.isCurrentPrice ? "#041b22" : label.color;
+    const strokeColor = label.isCurrentPrice ? "#22d3ee" : label.color;
     return `<g class="position-price-tag">
       ${Math.abs(label.labelY - label.lineY) > 1
-        ? `<line x1="${plotWidth}" x2="${plotWidth + 4}" y1="${label.lineY}" y2="${label.labelY}" stroke="${label.color}" stroke-width=".7" opacity=".8"/>`
+        ? `<line x1="${plotWidth}" x2="${plotWidth + 4}" y1="${label.lineY}" y2="${label.labelY}" stroke="${label.color}" stroke-width="1" opacity=".8"/>`
         : ""}
-      <rect x="${plotWidth + 1}" y="${tagY}" width="${width - plotWidth - 2}" height="${tagHeight}" fill="${label.isCurrentPrice ? "#24aa9a" : "#080808"}" fill-opacity="${label.isCurrentPrice ? "1" : ".96"}"/>
-      <text x="${width - 8}" y="${label.labelY + 3}" fill="${label.isCurrentPrice ? "#061411" : label.color}" text-anchor="end" font-size="${label.isCurrentPrice ? "8" : "7"}" font-weight="600">${escapeHtml(text)}</text>
+      <rect x="${plotWidth + 1}" y="${tagY}" width="${width - plotWidth - 3}" height="${tagHeight}" rx="3" fill="${bgColor}" stroke="${strokeColor}" stroke-width="1"/>
+      <text x="${width - 7}" y="${label.labelY + 3.5}" fill="${textColor}" text-anchor="end" font-family="'SF Mono', 'Roboto Mono', Consolas, monospace" font-size="10" font-weight="700">${escapeHtml(text)}</text>
     </g>`;
   }).join("");
-  const timestamps = [visible[0], visible[Math.floor(visible.length / 2)], visible.at(-1)]
-    .map((candle) => {
-      const date = new Date(candle.time);
-      return Number.isNaN(date.getTime())
-        ? "—"
-        : new Intl.DateTimeFormat("id-ID", {
-            day: "2-digit",
-            month: "short",
-            hour: "2-digit",
-            minute: "2-digit",
-            timeZone: "Asia/Jakarta",
-          }).format(date);
-    });
+  const sampleIndices = [
+    0,
+    Math.floor(visible.length * 0.25),
+    Math.floor(visible.length * 0.5),
+    Math.floor(visible.length * 0.75),
+    visible.length - 1
+  ].filter((idx, i, arr) => arr.indexOf(idx) === i && visible[idx]);
+
+  const timestamps = sampleIndices.map((idx) => {
+    const candle = visible[idx];
+    const date = new Date(candle.time);
+    return Number.isNaN(date.getTime())
+      ? "—"
+      : new Intl.DateTimeFormat("id-ID", {
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: "Asia/Jakarta",
+        }).format(date);
+  });
 
   elements.historyLabel.textContent = `${visible.length} / ${candles.length} candle · ${tfAktif}`;
   elements.chart.innerHTML = `<svg class="mt5-chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Grafik candlestick XAUUSD. Roda mouse untuk zoom, tarik untuk scroll.">
-    <rect class="chart-background" x="0" y="0" width="${width}" height="${height}"/>
-    <rect class="chart-price-axis" x="${plotWidth}" y="0" width="${width - plotWidth}" height="${height}"/>
-    <line x1="${plotWidth}" x2="${plotWidth}" y1="0" y2="${height}" stroke="#363636" stroke-width="1" vector-effect="non-scaling-stroke"/>
+    <rect class="chart-background" x="0" y="0" width="${width}" height="${height}" fill="#0a0e17"/>
+    <rect class="chart-price-axis" x="${plotWidth}" y="0" width="${width - plotWidth}" height="${height}" fill="#0d121c"/>
+    <line x1="${plotWidth}" x2="${plotWidth}" y1="0" y2="${height}" stroke="#1e293b" stroke-width="1" vector-effect="non-scaling-stroke"/>
     <defs><clipPath id="chart-plot-clip"><rect x="0" y="${topPadding}" width="${plotWidth}" height="${priceHeight}"/></clipPath></defs>
     ${grid}
     <g clip-path="url(#chart-plot-clip)">
       ${volumeBars}
       ${candlesSvg}
-      ${makeAverageLine(20, "#e8b44c")}
-      ${makeAverageLine(50, "#8e83e8")}
+      ${makeAverageLine(20, "#f59e0b")}
+      ${makeAverageLine(50, "#8b5cf6")}
       ${positionLines}
     </g>
     ${currentPriceLine}
     ${positionDescriptions}
     ${axisPriceTags}
   </svg>
-  <div class="chart-time-axis"><span>${escapeHtml(timestamps[0])}</span><span>${escapeHtml(timestamps[1])}</span><span>${escapeHtml(timestamps[2])}</span></div>`;
+  <div class="chart-time-axis">${timestamps.map((t) => `<span>${escapeHtml(t)}</span>`).join("")}</div>`;
 }
 
 function escapeHtml(value) {
@@ -1007,7 +1022,7 @@ function updateBotControls(data) {
   state.botApplied = data.applied === true;
   state.botMode = data.mode || "daytrade";
   elements.botMode.value = state.botMode;
-  elements.botMode.disabled = !state.portfolioConnected || state.botRequestInProgress;
+  elements.botMode.disabled = state.botRequestInProgress;
   elements.botToggle.disabled = !state.portfolioConnected || state.botRequestInProgress;
   elements.botToggle.textContent = !state.portfolioConnected
     ? "Menunggu koneksi akun demo"
@@ -1020,6 +1035,7 @@ function updateBotControls(data) {
   if (modePill) {
     const modeNames = { scalping: "Scalping · M15", daytrade: "Day Trade · H1", swing: "Swing · H4" };
     modePill.textContent = modeNames[state.botMode] || state.botMode;
+    modePill.style.display = "inline-flex";
   }
   elements.botStatus.className = `portfolio-state ${
     state.botEnabled && state.botApplied && modeApplied ? "online" : state.botEnabled ? "" : "offline"
@@ -1108,15 +1124,21 @@ async function toggleBot() {
 }
 
 async function changeBotMode() {
-  if (!state.portfolioConnected || state.botRequestInProgress) return;
+  if (state.botRequestInProgress) return;
   state.botRequestInProgress = true;
-  elements.botToggle.disabled = true;
   elements.botMode.disabled = true;
+  const newMode = elements.botMode.value;
+  state.botMode = newMode;
+
+  const modeTfMap = { scalping: "M15", daytrade: "H1", swing: "H4" };
+  const targetTf = modeTfMap[newMode] || "H1";
+  setTimeframe(targetTf);
+
   try {
     const response = await fetch("http://127.0.0.1:5000/api/bot", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled: state.botEnabled, mode: elements.botMode.value }),
+      body: JSON.stringify({ enabled: state.botEnabled, mode: newMode }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
@@ -1127,7 +1149,7 @@ async function changeBotMode() {
     fetchBotStatus();
   } finally {
     state.botRequestInProgress = false;
-    elements.botMode.disabled = !state.portfolioConnected;
+    elements.botMode.disabled = false;
     elements.botToggle.disabled = !state.portfolioConnected;
   }
 }
@@ -1268,28 +1290,33 @@ function setChartMode(mode) {
   }
 }
 
+function setTimeframe(targetTf) {
+  if (!targetTf) return;
+  tfAktif = targetTf;
+  chartView.bars = 60;
+  chartView.fromLatest = 0;
+  chartView.priceScale = 1;
+  if (elements.footerTimeframe) elements.footerTimeframe.textContent = tfAktif;
+  document.querySelectorAll("[data-timeframe]").forEach((item) => {
+    item.classList.toggle("active", item.dataset.timeframe === tfAktif);
+  });
+  state.candles = [];
+  state.indicators = null;
+  elements.chart.innerHTML = `<div class="chart-empty"><p>menunggu data ${escapeHtml(tfAktif)}</p></div>`;
+
+  if (state.chartMode === "tv") {
+    const targetInterval = TRADINGVIEW_INTERVALS[tfAktif] || "60";
+    elements.chartTimeLabel.textContent = `TradingView Live · ${tfAktif}`;
+    elements.historyLabel.textContent = `TradingView Live · ${tfAktif}`;
+    initTradingView(targetInterval);
+  }
+
+  fetchCandles();
+}
+
 document.querySelectorAll("[data-timeframe]").forEach((button) => {
   button.addEventListener("click", () => {
-    tfAktif = button.dataset.timeframe;
-    chartView.bars = 60;
-    chartView.fromLatest = 0;
-    chartView.priceScale = 1;
-    elements.footerTimeframe.textContent = tfAktif;
-    document.querySelectorAll("[data-timeframe]").forEach((item) => {
-      item.classList.toggle("active", item === button);
-    });
-    state.candles = [];
-    state.indicators = null;
-    elements.chart.innerHTML = `<div class="chart-empty"><p>menunggu data ${escapeHtml(tfAktif)}</p></div>`;
-
-    if (state.chartMode === "tv") {
-      const targetInterval = TRADINGVIEW_INTERVALS[tfAktif] || "60";
-      elements.chartTimeLabel.textContent = `TradingView Live · ${tfAktif}`;
-      elements.historyLabel.textContent = `TradingView Live · ${tfAktif}`;
-      initTradingView(targetInterval);
-    }
-
-    fetchCandles();
+    setTimeframe(button.dataset.timeframe);
   });
 });
 
@@ -1495,6 +1522,16 @@ function setupToolboxTabs() {
     const list = document.querySelector("#terminal-logs-list");
     if (list) list.innerHTML = '<div class="log-entry info"><span class="log-time">[System]</span> Log dibersihkan.</div>';
   });
+
+  const collapseBtn = document.querySelector("#btn-toolbox-collapse");
+  const toolboxDock = document.querySelector(".toolbox-dock");
+  if (collapseBtn && toolboxDock) {
+    collapseBtn.addEventListener("click", () => {
+      const isCollapsed = toolboxDock.classList.toggle("is-collapsed");
+      collapseBtn.textContent = isCollapsed ? "▴" : "▾";
+      collapseBtn.title = isCollapsed ? "Buka Toolbox" : "Ciutkan Toolbox";
+    });
+  }
 }
 
 function setupHudToggle() {
@@ -1828,7 +1865,34 @@ function setupTradeExecution() {
   });
 }
 
-setChartMode("tv");
+function setupChartFullscreen() {
+  const btn = document.querySelector("#btn-chart-fullscreen");
+  const chartPanel = document.querySelector(".chart-panel");
+  if (!btn || !chartPanel) return;
+
+  const toggleFullscreen = () => {
+    const isFull = chartPanel.classList.toggle("is-fullscreen-chart");
+    btn.textContent = isFull ? "✕ Keluar Layar Penuh" : "⛶ Layar Penuh";
+    btn.title = isFull ? "Kembalikan Ukuran Normal (Esc)" : "Maksimalkan Grafik Layar Penuh";
+    if (state.chartMode === "tv") {
+      const targetInterval = TRADINGVIEW_INTERVALS[tfAktif] || "60";
+      initTradingView(targetInterval);
+    } else {
+      redrawChartViewport();
+    }
+  };
+
+  btn.addEventListener("click", toggleFullscreen);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && chartPanel.classList.contains("is-fullscreen-chart")) {
+      toggleFullscreen();
+    }
+  });
+}
+
+setChartMode("mt5");
+setupChartFullscreen();
 setupToolboxTabs();
 setupHudToggle();
 setupRiskCalculator();

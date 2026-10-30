@@ -20,6 +20,7 @@ input int MaksRugiBeruntun = 3;
 input double MaksDrawdownPersen = 5.0;
 input int Deviation = 20;
 input int PollDetik = 5;
+input bool GunakanFilterJam = false;
 
 CTrade trade;
 string global_prefix;
@@ -1014,7 +1015,7 @@ void ProcessSignal()
 
    MqlDateTime parts;
    TimeToStruct(now, parts);
-   if(parts.hour < trading_hour_start || parts.hour >= trading_hour_end)
+   if(GunakanFilterJam && (parts.hour < trading_hour_start || parts.hour >= trading_hour_end))
    {
       Reject(StringFormat("di luar jam trading server broker %02d-%02d.",
                           trading_hour_start, trading_hour_end));
@@ -1035,10 +1036,8 @@ void ProcessSignal()
       : 0.0;
    if((double)candle_time <= previous_candle)
    {
-      PrintFormat("Tidak ada entry: candle %s sudah diproses.", TimeToString(candle_time));
       return;
    }
-   GlobalVariableSet(candle_key, (double)candle_time);
    PrintFormat("Analisa %s (%s): sinyal %s, skor minimum %d, alasan: %s. Candle tertutup %s.",
                active_mode, signal_timeframe, signal, minimum_score, reason,
                TimeToString(candle_time));
@@ -1084,11 +1083,11 @@ void ProcessSignal()
    }
    double actual_spread = tick.ask - tick.bid;
    double spread = MathMax(actual_spread, signal_spread);
-   double max_spread = atr * max_spread_atr_percent / 100.0;
+   double max_spread = MathMax(atr * max_spread_atr_percent / 100.0, 0.45);
    if(spread > max_spread)
    {
-      Reject(StringFormat("spread %.5f melebihi %.2f%% ATR (batas %.5f).",
-                          spread, max_spread_atr_percent, max_spread));
+      Reject(StringFormat("spread %.5f melebihi batas toleransi %.5f (%.2f%% ATR / min 0.45).",
+                          spread, max_spread, max_spread_atr_percent));
       return;
    }
 
@@ -1229,6 +1228,7 @@ void ProcessSignal()
                           retcode, trade.ResultRetcodeDescription()));
       return;
    }
+   GlobalVariableSet(candle_key, (double)candle_time);
 
    if(retcode == TRADE_RETCODE_PLACED)
       Print("Order masih berstatus placed; verifikasi SL/TP dilakukan saat posisi terisi.");
