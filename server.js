@@ -5,10 +5,12 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(root, "web");
-const symbolPattern = /^[A-Z0-9.]{1,10}$/;
+const symbolPattern = /^[A-Z0-9._-]{1,16}$/;
 const timeframes = new Set(["M1", "M5", "M15", "M30", "H1", "H4", "D1"]);
 const port = Number.parseInt(process.env.PORT ?? "8000", 10);
 const host = process.env.HOST ?? "127.0.0.1";
+const flaskUrl = process.env.FLASK_URL ?? "http://127.0.0.1:5000";
+
 const config = {
   symbol: (process.env.MT5_SYMBOL ?? "XAUUSD").trim().toUpperCase(),
   timeframe: "H1",
@@ -17,9 +19,16 @@ const config = {
 let latestMarket = null;
 let lastUpdate = null;
 
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+
 function sendJson(response, status, data) {
   const body = JSON.stringify(data);
   response.writeHead(status, {
+    ...corsHeaders,
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "Content-Length": Buffer.byteLength(body),
@@ -27,28 +36,31 @@ function sendJson(response, status, data) {
   response.end(body);
 }
 
-function readJsonBody(request) {
+function readRawBody(request) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     request.on("data", (chunk) => {
       size += chunk.length;
-      if (size > 2_000_000) {
-        reject(new Error("Payload melebihi batas 2 MB."));
+      if (size > 5_000_000) {
+        reject(new Error("Payload melebihi batas 5 MB."));
         request.destroy();
         return;
       }
       chunks.push(chunk);
     });
-    request.on("end", () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-      } catch {
-        reject(new Error("Body request harus berupa JSON valid."));
-      }
-    });
+    request.on("end", () => resolve(Buffer.concat(chunks)));
     request.on("error", reject);
   });
+}
+
+async function readJsonBody(request) {
+  const raw = await readRawBody(request);
+  try {
+    return JSON.parse(raw.toString("utf8"));
+  } catch {
+    throw new Error("Body request harus berupa JSON valid.");
+  }
 }
 
 function validateMarket(data) {
@@ -69,6 +81,64 @@ function validateMarket(data) {
   }
   if (!data.tick || !data.indicators) return "Quote atau indikator tidak tersedia.";
   return null;
+}
+
+// Teruskan data dari XauBridge (/mt5/data) ke Flask (/ingest) agar server.py juga mendapat suplai data
+async function forwardMarketToFlask(body) {
+  try {
+    const offset = Number.isFinite(Number(body.offset)) ? Number(body.offset) : 0;
+    const rows = body.candles.map((c) => [
+      Number(c.time ?? Math.floor(Date.now() / 1000)),
+      Number(c.open),
+      Number(c.high),
+      Number(c.low),
+      Number(c.close),
+      Number(c.volume),
+    ]);
+    const payload = {
+      offset,
+      tf: body.timeframe,
+      tick: {
+        bid: Number(body.tick.bid),
+        ask: Number(body.tick.ask),
+        time: Number(body.tick.time ?? Math.floor(Date.now() / 1000)),
+      },
+      candles: rows,
+    };
+    await fetch(`${flaskUrl}/ingest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Abaikan jika server.py belum dinyalakan
+  }
+}
+
+// Proxy otomatis untuk /api/* dan /ingest* menuju server.py (port 5000)
+async function proxyToFlask(request, response, url) {
+  try {
+    const target = `${flaskUrl}${url.pathname}${url.search}`;
+    const headers = { "Content-Type": request.headers["content-type"] ?? "application/json" };
+    const options = { method: request.method, headers };
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      options.body = await readRawBody(request);
+    }
+    const upstream = await fetch(target, options);
+    const buffer = Buffer.from(await upstream.arrayBuffer());
+    response.writeHead(upstream.status, {
+      ...corsHeaders,
+      "Content-Type": upstream.headers.get("content-type") ?? "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Length": buffer.length,
+    });
+    response.end(buffer);
+  } catch (error) {
+    sendJson(response, 502, {
+      error: `Gagal menghubungi server Python Flask di ${flaskUrl}. Pastikan 'python server.py' sudah berjalan.`,
+      detail: error.message,
+    });
+  }
 }
 
 async function handleMt5(request, response, url) {
@@ -101,6 +171,7 @@ async function handleMt5(request, response, url) {
     }
     latestMarket = body;
     lastUpdate = new Date().toISOString();
+    forwardMarketToFlask(body);
     sendJson(response, 200, { ok: true, received_at: lastUpdate });
     return;
   }
@@ -139,11 +210,7 @@ function serveStatic(response, pathname) {
   }
   const relativePath = decodedPath === "/" ? "index.html" : decodedPath.slice(1);
   const filePath = path.resolve(webRoot, relativePath);
-  if (!filePath.startsWith(`${webRoot}${path.sep}`) || !existsSync(filePath)) {
-    sendJson(response, 404, { error: "File tidak ditemukan." });
-    return;
-  }
-  if (!statSync(filePath).isFile()) {
+  if (!filePath.startsWith(`${webRoot}${path.sep}`) || !existsSync(filePath) || !statSync(filePath).isFile()) {
     sendJson(response, 404, { error: "File tidak ditemukan." });
     return;
   }
@@ -151,8 +218,12 @@ function serveStatic(response, pathname) {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
   };
   response.writeHead(200, {
+    ...corsHeaders,
     "Content-Type": contentTypes[path.extname(filePath)] ?? "application/octet-stream",
     "Cache-Control": "no-store",
   });
@@ -160,10 +231,17 @@ function serveStatic(response, pathname) {
 }
 
 const server = createServer(async (request, response) => {
+  if (request.method === "OPTIONS") {
+    response.writeHead(204, corsHeaders);
+    response.end();
+    return;
+  }
   const url = new URL(request.url ?? "/", `http://${host}:${port}`);
   try {
     if (url.pathname.startsWith("/mt5/")) {
       await handleMt5(request, response, url);
+    } else if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ingest")) {
+      await proxyToFlask(request, response, url);
     } else if (request.method === "GET") {
       serveStatic(response, url.pathname);
     } else {
@@ -178,5 +256,5 @@ const server = createServer(async (request, response) => {
 
 server.listen(port, host, () => {
   console.log(`XAU Terminal tersedia di http://${host}:${port}`);
-  console.log(`Menunggu data dari XAU Bridge EA untuk ${config.symbol}.`);
+  console.log(`Proxy API Flask aktif menuju ${flaskUrl}`);
 });

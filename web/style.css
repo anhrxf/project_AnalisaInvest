@@ -350,11 +350,10 @@ button, input, select {
   color: var(--text-primary);
 }
 
-/* ── Workspace 3-Column Grid ── */
+/* ── Workspace: Single Column, Chart First ── */
 .terminal-workspace {
-  display: grid;
-  grid-template-columns: 210px minmax(0, 1fr) 280px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
 
@@ -365,7 +364,19 @@ button, input, select {
   overflow: hidden;
 }
 
-/* ── Left Sidebar (Market Watch & Sessions) ── */
+/* Hide left sidebar — chart takes full width */
+.market-watch-panel {
+  display: none;
+}
+
+/* Chart fills full width */
+.chart-portfolio-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
 .terminal-section-heading {
   display: flex;
   justify-content: space-between;
@@ -625,7 +636,7 @@ button, input, select {
 .chart-panel {
   display: flex;
   flex-direction: column;
-  min-height: 580px;
+  min-height: calc(100vh - 120px);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
@@ -635,12 +646,15 @@ button, input, select {
 .chart-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  flex-wrap: wrap;
   gap: 8px;
-  height: 42px;
-  padding: 0 12px;
+  height: auto;
+  min-height: 42px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border-subtle);
   background: rgba(16, 22, 34, 0.7);
+  flex-shrink: 0;
 }
 
 .chart-symbol {

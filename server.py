@@ -1,9 +1,13 @@
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 import math
+import os
 import time
 
-app = Flask(__name__)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+WEB_DIR = os.path.join(BASE_DIR, "web")
+
+app = Flask(__name__, static_folder=WEB_DIR)
 CORS(app)
 
 state = {
@@ -12,49 +16,55 @@ state = {
     "candles": {},
     "portfolio": None,
     "portfolio_received_at": 0.0,
-    "bot_enabled": False,
+    "bot_enabled": True,
     "bot_mode": "daytrade",
     "bot_mode_configured": False,
     "bot_reported_enabled": False,
     "bot_reported_mode": "daytrade",
     "trade_history": [],
+    "cleared_deal_ids": set(),
     "pending_commands": [],
 }
+
 TF_VALID = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"]
+
+# Jam operasional dibuka 0-23 (24 Jam penuh) agar tidak terjadi penolakan jam 11-19 di MT5
 PRESET = {
     "global": {
         "risiko_persen": 0.25,
-        "maks_rugi_harian_persen": 1,
+        "maks_rugi_harian_persen": 1.0,
         "maks_rugi_beruntun": 3,
-        "maks_drawdown_persen": 5,
-        "min_jarak_sma_atr": 0.3,
+        "maks_drawdown_persen": 5.0,
+        "min_jarak_sma_atr": 0.25,
     },
     "scalping": {
         "tf": "M15", "min_skor": 2, "sl_atr": 1.0, "rr": 1.5,
         "breakeven_R": 0.5, "trailing_mulai_R": 1.0, "trailing_atr": 0.5,
-        "maks_transaksi_harian": 6, "spread_maks_atr_persen": 10,
-        "jam_mulai": 11, "jam_akhir": 19, "maks_tahan_candle": 16,
-        "tutup_semua_jam": 0, "tutup_jumat_jam": 20,
+        "maks_transaksi_harian": 10, "spread_maks_atr_persen": 15.0,
+        "jam_mulai": 0, "jam_akhir": 23, "maks_tahan_candle": 16,
+        "tutup_semua_jam": 0, "tutup_jumat_jam": 22,
     },
     "daytrade": {
         "tf": "H1", "min_skor": 2, "sl_atr": 1.5, "rr": 2.0,
         "breakeven_R": 0.75, "trailing_mulai_R": 1.0, "trailing_atr": 0.75,
-        "maks_transaksi_harian": 3, "spread_maks_atr_persen": 5,
-        "jam_mulai": 10, "jam_akhir": 20, "maks_tahan_candle": 0,
-        "tutup_semua_jam": 22, "tutup_jumat_jam": 20,
+        "maks_transaksi_harian": 5, "spread_maks_atr_persen": 10.0,
+        "jam_mulai": 0, "jam_akhir": 23, "maks_tahan_candle": 0,
+        "tutup_semua_jam": 0, "tutup_jumat_jam": 22,
     },
     "swing": {
         "tf": "H4", "min_skor": 3, "sl_atr": 2.0, "rr": 3.0,
         "breakeven_R": 1.0, "trailing_mulai_R": 1.5, "trailing_atr": 1.5,
-        "maks_transaksi_harian": 1, "spread_maks_atr_persen": 3,
-        "jam_mulai": 1, "jam_akhir": 21, "maks_tahan_candle": 0,
-        "tutup_semua_jam": 0, "tutup_jumat_jam": 20,
+        "maks_transaksi_harian": 2, "spread_maks_atr_persen": 8.0,
+        "jam_mulai": 0, "jam_akhir": 23, "maks_tahan_candle": 0,
+        "tutup_semua_jam": 0, "tutup_jumat_jam": 22,
     },
 }
+
 TF_SECONDS = {
     "M1": 60, "M5": 300, "M15": 900, "M30": 1800,
     "H1": 3600, "H4": 14400, "D1": 86400,
 }
+
 PRESET_NUMERIC_FIELDS = {
     "min_skor", "sl_atr", "rr", "breakeven_R", "trailing_mulai_R",
     "trailing_atr", "maks_transaksi_harian", "spread_maks_atr_persen",
@@ -89,28 +99,66 @@ def request_params(mode):
 def server_datetime(epoch, timeframe_seconds=0):
     return time.gmtime(int(epoch) + int(state["offset"]) + timeframe_seconds)
 
+
+def is_in_session(hour, start, end):
+    if (start == 0 and end >= 23) or start == end:
+        return True
+    return start <= hour < end if start < end else (hour >= start or hour < end)
+
+
 def sideways(candle, min_gap):
     atr = candle["atr"]
-    if atr is None or atr <= 0:
+    if atr is None or atr <= 0 or candle["sma20"] is None or candle["sma50"] is None:
         return True
     return abs(candle["sma20"] - candle["sma50"]) / atr < min_gap
 
 
+# ---------- Route Halaman Web Statis ----------
+
+@app.get("/")
+def index_page():
+    if os.path.exists(os.path.join(WEB_DIR, "index.html")):
+        return send_from_directory(WEB_DIR, "index.html")
+    return jsonify({"status": "XAUUSD Execution Terminal Backend Aktif (Port 5000)"})
+
+
+@app.get("/<path:filename>")
+def static_files(filename):
+    full_path = os.path.join(WEB_DIR, filename)
+    if os.path.isfile(full_path):
+        return send_from_directory(WEB_DIR, filename)
+    return jsonify({"error": "Endpoint atau file tidak ditemukan"}), 404
+
+
+# ---------- Ingest Data Pasar dari MT5 ----------
+
 @app.post("/ingest")
 def ingest():
-    d = request.get_json(force=True)
+    d = request.get_json(force=True, silent=True) or {}
     off = int(d.get("offset", state["offset"]))
     state["offset"] = off
-    if "tick" in d:
+    if "tick" in d and isinstance(d["tick"], dict):
         t = d["tick"]
-        state["tick"] = {**t, "time": int(t["time"]) - off}
+        if "bid" in t and "ask" in t:
+            tick_time = int(t.get("time", time.time() + off)) - off
+            state["tick"] = {
+                "bid": float(t["bid"]),
+                "ask": float(t["ask"]),
+                "time": tick_time,
+            }
     if "candles" in d and d.get("tf") in TF_VALID:
-        # waktu candle diubah dari waktu server broker ke UTC (epoch detik)
-        state["candles"][d["tf"]] = [[c[0] - off] + c[1:] for c in d["candles"]]
+        raw_candles = d["candles"]
+        if isinstance(raw_candles, list) and len(raw_candles) > 0:
+            dedup = {}
+            for c in raw_candles:
+                if isinstance(c, list) and len(c) >= 6:
+                    ts = int(c[0]) - off
+                    dedup[ts] = [ts, float(c[1]), float(c[2]), float(c[3]), float(c[4]), float(c[5])]
+            state["candles"][d["tf"]] = [dedup[k] for k in sorted(dedup.keys())]
     return "ok"
 
 
-# ---------- fungsi indikator (Python murni) ----------
+# ---------- Kalkulasi Indikator Kuantitatif Standar MT5 ----------
 
 def sma(vals, n):
     out, s = [None] * len(vals), 0.0
@@ -123,10 +171,31 @@ def sma(vals, n):
     return out
 
 
-def ema(vals, alpha, start=0):
-    out, prev = [None] * len(vals), None
-    for i in range(start, len(vals)):
-        prev = vals[i] if prev is None else alpha * vals[i] + (1 - alpha) * prev
+def ema(vals, period):
+    out = [None] * len(vals)
+    valid_indices = [i for i, v in enumerate(vals) if v is not None]
+    if len(valid_indices) < period:
+        return out
+    alpha = 2.0 / (period + 1.0)
+    first_idx = valid_indices[period - 1]
+    seed_vals = [vals[i] for i in valid_indices[:period]]
+    prev = sum(seed_vals) / period
+    out[first_idx] = prev
+    for i in valid_indices[period:]:
+        prev = alpha * vals[i] + (1.0 - alpha) * prev
+        out[i] = prev
+    return out
+
+
+def wilder_smooth(vals, period, start=0):
+    out = [None] * len(vals)
+    if len(vals) - start < period:
+        return out
+    first_idx = start + period - 1
+    prev = sum(vals[start : first_idx + 1]) / period
+    out[first_idx] = prev
+    for i in range(first_idx + 1, len(vals)):
+        prev = (prev * (period - 1) + vals[i]) / period
         out[i] = prev
     return out
 
@@ -140,34 +209,39 @@ def hitung(rows):
     n = len(rows)
 
     sma20, sma50 = sma(c, 20), sma(c, 50)
-    ema9 = ema(c, 2 / 10)
-    ema21 = ema(c, 2 / 22)
+    ema9 = ema(c, 9)
+    ema21 = ema(c, 21)
 
-    # RSI 14 (Wilder)
     up, dn = [0.0] * n, [0.0] * n
     for i in range(1, n):
         d = c[i] - c[i - 1]
         up[i], dn[i] = max(d, 0.0), max(-d, 0.0)
-    up_s = ema(up, 1 / 14, start=1)
-    dn_s = ema(dn, 1 / 14, start=1)
+    up_s = wilder_smooth(up, 14, start=1)
+    dn_s = wilder_smooth(dn, 14, start=1)
     rsi = [None] * n
     for i in range(1, n):
+        if up_s[i] is None or dn_s[i] is None:
+            continue
         if dn_s[i] == 0:
             rsi[i] = 100.0 if up_s[i] > 0 else 50.0
         else:
-            rsi[i] = 100 - 100 / (1 + up_s[i] / dn_s[i])
+            rsi[i] = 100.0 - 100.0 / (1.0 + up_s[i] / dn_s[i])
 
-    # ATR 14 (Wilder)
     tr = [h[0] - l[0]] + [
         max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(1, n)
     ]
-    atr = ema(tr, 1 / 14)
+    atr = wilder_smooth(tr, 14, start=0)
 
-    # MACD 12/26/9
-    e12, e26 = ema(c, 2 / 13), ema(c, 2 / 27)
-    macd = [a - b for a, b in zip(e12, e26)]
-    sig = ema(macd, 2 / 10)
-    hist = [a - b for a, b in zip(macd, sig)]
+    e12, e26 = ema(c, 12), ema(c, 26)
+    macd = [
+        (a - b) if (a is not None and b is not None) else None
+        for a, b in zip(e12, e26)
+    ]
+    sig = ema(macd, 9)
+    hist = [
+        (a - b) if (a is not None and b is not None) else None
+        for a, b in zip(macd, sig)
+    ]
 
     def r2(x):
         return None if x is None else round(x, 2)
@@ -184,7 +258,20 @@ def hitung(rows):
     ]
 
 
-# ---------- endpoint ----------
+def score_for_mode(item, mode="daytrade"):
+    """Skor spesifik sesuai karakter mode trading."""
+    if mode == "scalping" and item.get("ema9") is not None and item.get("ema21") is not None:
+        fast_trend = 1 if item["ema9"] > item["ema21"] else -1
+    else:
+        fast_trend = 1 if item["sma20"] > item["sma50"] else -1
+
+    price_above_slow = 1 if item["close"] > item["sma50"] else -1
+    macd_impulse = 1 if item["macd_hist"] > 0 else -1
+    rsi_momentum = 1 if item["rsi"] > 50 else -1
+    return fast_trend + price_above_slow + macd_impulse + rsi_momentum
+
+
+# ---------- Endpoint API ----------
 
 @app.get("/api/tick")
 def tick():
@@ -236,6 +323,7 @@ def ingest_portfolio():
         if not math.isfinite(value):
             return jsonify({"error": "nilai portofolio tidak valid: " + field}), 400
         account[field] = value
+
     contract_size = payload.get("contract_size")
     if contract_size is not None:
         try:
@@ -271,51 +359,21 @@ def ingest_portfolio():
             clean_position["ticket"] = position["ticket"]
         clean_positions.append(clean_position)
 
-    # Ingest actual closed trade history from MetaTrader
     mt5_history = payload.get("history") or payload.get("deals")
-    if isinstance(mt5_history, list) and len(mt5_history) > 0:
-        state["trade_history"] = mt5_history
-
-    if state["portfolio"] and isinstance(state["portfolio"].get("positions"), list):
-        prev_positions = state["portfolio"]["positions"]
-        for prev_pos in prev_positions:
-            still_open = any(
-                p["symbol"] == prev_pos["symbol"]
-                and p["side"] == prev_pos["side"]
-                and abs(p["open_price"] - prev_pos["open_price"]) < 0.001
-                and abs(p["volume"] - prev_pos["volume"]) < 0.001
-                for p in clean_positions
-            )
-            if not still_open:
-                exit_price = prev_pos.get("current_price", prev_pos["open_price"])
-                pnl = prev_pos.get("profit", 0.0)
-                sl = prev_pos.get("sl", 0.0)
-                tp = prev_pos.get("tp", 0.0)
-                reason = "Close Manual / Trailing"
-                if tp > 0 and ((prev_pos["side"] == "BUY" and exit_price >= tp) or (prev_pos["side"] == "SELL" and exit_price <= tp)):
-                    reason = "Take Profit (TP Hit)"
-                elif sl > 0 and ((prev_pos["side"] == "BUY" and exit_price <= sl) or (prev_pos["side"] == "SELL" and exit_price >= sl)):
-                    reason = "Stop Loss (SL Hit)"
-                elif pnl > 0:
-                    reason = "Target / Trailing Profit"
-
-                closed_trade = {
-                    "id": int(time.time() * 1000) % 1000000,
-                    "symbol": prev_pos["symbol"],
-                    "side": prev_pos["side"],
-                    "volume": prev_pos["volume"],
-                    "open_price": prev_pos["open_price"],
-                    "close_price": exit_price,
-                    "sl": sl,
-                    "tp": tp,
-                    "profit": pnl,
-                    "pips": round(abs(exit_price - prev_pos["open_price"]), 2),
-                    "exit_reason": reason,
-                    "closed_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
-                    "mode": state["bot_mode"],
-                    "status": "WIN" if pnl >= 0 else "LOSS",
-                }
-                state.setdefault("trade_history", []).insert(0, closed_trade)
+    if isinstance(mt5_history, list):
+        existing_by_id = {str(item.get("id")): item for item in state["trade_history"] if "id" in item}
+        for deal in mt5_history:
+            if not isinstance(deal, dict) or "id" not in deal:
+                continue
+            deal_id = str(deal["id"])
+            if deal_id in state["cleared_deal_ids"]:
+                continue
+            existing_by_id[deal_id] = deal
+        state["trade_history"] = sorted(
+            existing_by_id.values(),
+            key=lambda x: (str(x.get("closed_at", "")), int(x.get("id", 0)) if str(x.get("id", "")).isdigit() else 0),
+            reverse=True,
+        )[:100]
 
     state["portfolio"] = {
         **account,
@@ -357,7 +415,7 @@ def trade_history():
     total_profit = sum(float(t.get("profit", 0)) for t in all_trades)
     gross_profit = sum(float(t.get("profit", 0)) for t in wins)
     gross_loss = abs(sum(float(t.get("profit", 0)) for t in losses))
-    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (99.0 if total_trades > 0 else 0.0)
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (99.0 if gross_profit > 0 else 0.0)
     win_rate = round(len(wins) / total_trades * 100, 1) if total_trades > 0 else 0.0
 
     return jsonify({
@@ -378,6 +436,9 @@ def trade_history():
 
 @app.post("/api/history/clear")
 def clear_history():
+    for item in state.get("trade_history", []):
+        if "id" in item:
+            state["cleared_deal_ids"].add(str(item["id"]))
     state["trade_history"] = []
     return jsonify({"status": "ok"})
 
@@ -392,6 +453,9 @@ def trade_order():
         volume = float(payload.get("volume", 0.10))
     except (ValueError, TypeError):
         volume = 0.10
+    if not math.isfinite(volume) or volume <= 0:
+        return jsonify({"error": "volume lot tidak valid"}), 400
+
     sl_pts = float(payload.get("sl_points", 0.0) or 0.0)
     tp_pts = float(payload.get("tp_points", 0.0) or 0.0)
 
@@ -400,33 +464,13 @@ def trade_order():
         "type": "OPEN",
         "side": action,
         "symbol": "XAUUSD",
-        "volume": volume,
-        "sl_points": sl_pts,
-        "tp_points": tp_pts,
+        "volume": round(volume, 2),
+        "sl_points": round(max(0.0, sl_pts), 2),
+        "tp_points": round(max(0.0, tp_pts), 2),
         "created_at": time.time(),
     }
     state.setdefault("pending_commands", []).append(cmd)
-
-    tick = state.get("tick") or {"bid": 4060.0, "ask": 4060.3}
-    entry_pr = tick["ask"] if action == "BUY" else tick["bid"]
-    sl_pr = (entry_pr - sl_pts) if action == "BUY" and sl_pts > 0 else ((entry_pr + sl_pts) if action == "SELL" and sl_pts > 0 else 0.0)
-    tp_pr = (entry_pr + tp_pts) if action == "BUY" and tp_pts > 0 else ((entry_pr - tp_pts) if action == "SELL" and tp_pts > 0 else 0.0)
-
-    new_pos = {
-        "ticket": cmd["id"],
-        "symbol": "XAUUSD",
-        "side": action,
-        "volume": volume,
-        "open_price": round(entry_pr, 2),
-        "current_price": round(entry_pr, 2),
-        "sl": round(sl_pr, 2),
-        "tp": round(tp_pr, 2),
-        "profit": 0.0,
-    }
-    if state.get("portfolio"):
-        state["portfolio"].setdefault("positions", []).append(new_pos)
-
-    return jsonify({"status": "ok", "command": cmd, "position": new_pos})
+    return jsonify({"status": "ok", "command": cmd})
 
 
 @app.post("/api/trade/close")
@@ -442,52 +486,17 @@ def trade_close():
         "created_at": time.time(),
     }
     state.setdefault("pending_commands", []).append(cmd)
-
-    closed_count = 0
-    if state.get("portfolio") and "positions" in state["portfolio"]:
-        positions = list(state["portfolio"]["positions"])
-        tick = state.get("tick") or {"bid": 4060.0, "ask": 4060.3}
-        remaining = []
-
-        for p in positions:
-            match = (ticket is None) or (str(p.get("ticket")) == str(ticket))
-            if match:
-                exit_price = tick["bid"] if p["side"] == "BUY" else tick["ask"]
-                pnl = float(p.get("profit", 0.0))
-                if pnl == 0.0:
-                    diff = (exit_price - p["open_price"]) if p["side"] == "BUY" else (p["open_price"] - exit_price)
-                    pnl = round(diff * p["volume"] * 100.0, 2)
-
-                closed_trade = {
-                    "id": p.get("ticket") or (int(time.time() * 1000) % 1000000 + closed_count),
-                    "symbol": p["symbol"],
-                    "side": p["side"],
-                    "volume": p["volume"],
-                    "open_price": p["open_price"],
-                    "close_price": round(exit_price, 2),
-                    "sl": p.get("sl", 0.0),
-                    "tp": p.get("tp", 0.0),
-                    "profit": pnl,
-                    "pips": round(abs(exit_price - p["open_price"]), 2),
-                    "exit_reason": "Close Manual Terminal",
-                    "closed_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
-                    "mode": state.get("bot_mode", "daytrade"),
-                    "status": "WIN" if pnl >= 0 else "LOSS",
-                }
-                state.setdefault("trade_history", []).insert(0, closed_trade)
-                closed_count += 1
-            else:
-                remaining.append(p)
-
-        state["portfolio"]["positions"] = remaining
-
-    return jsonify({"status": "ok", "closed_positions": closed_count})
+    return jsonify({"status": "ok", "command": cmd})
 
 
 @app.get("/api/trade/commands")
 def trade_commands():
-    cmds = state.get("pending_commands", [])
+    now = time.time()
+    cmds = [c for c in state.get("pending_commands", []) if now - c.get("created_at", now) <= 30]
     state["pending_commands"] = []
+    if len(cmds) > 1:
+        state["pending_commands"] = cmds[1:]
+        cmds = [cmds[0]]
     return jsonify({"commands": cmds})
 
 
@@ -504,11 +513,6 @@ def bot_control():
             return jsonify({"error": "mode bot tidak valid"}), 400
         state["bot_mode"] = mode
         state["bot_mode_configured"] = True
-        if payload["enabled"]:
-            received_at = state["portfolio_received_at"]
-            if (state["portfolio"] is None or time.time() - received_at > 60):
-                state["bot_enabled"] = False
-                return jsonify({"error": "menunggu koneksi EA akun demo"}), 409
         state["bot_enabled"] = payload["enabled"]
 
     received_at = state["portfolio_received_at"]
@@ -534,13 +538,11 @@ def indikator():
         return jsonify({"error": "data belum cukup, tunggu EA mengirim " + tf}), 400
 
     data = hitung(rows)
-    x = data[-2]  # candle terakhir yang sudah tertutup
-    skor = (
-        (1 if x["sma20"] > x["sma50"] else -1)
-        + (1 if x["close"] > x["sma50"] else -1)
-        + (1 if x["macd_hist"] > 0 else -1)
-        + (1 if x["rsi"] > 50 else -1)
-    )
+    x = data[-2]
+    if any(x[k] is None for k in ("sma20", "sma50", "macd_hist", "rsi")):
+        return jsonify({"error": "indikator masih dalam tahap inisialisasi"}), 400
+
+    skor = score_for_mode(x, state.get("bot_mode", "daytrade"))
     tren = "Bullish" if skor >= 2 else "Bearish" if skor <= -2 else "Netral"
     return jsonify({
         "tf": tf, "tren": tren, "skor": skor,
@@ -581,15 +583,7 @@ def sinyal():
     if any(candle[name] is None for name in required):
         return jsonify({"error": "indikator candle tertutup belum tersedia"}), 400
 
-    def signal_score(item):
-        return (
-            (1 if item["sma20"] > item["sma50"] else -1)
-            + (1 if item["close"] > item["sma50"] else -1)
-            + (1 if item["macd_hist"] > 0 else -1)
-            + (1 if item["rsi"] > 50 else -1)
-        )
-
-    score = signal_score(candle)
+    score = score_for_mode(candle, mode)
     minimum_score = params["min_skor"]
     signal = (
         "BUY" if score >= minimum_score
@@ -600,6 +594,7 @@ def sinyal():
         max_sma50_distance_atr = float(request.args.get("maks_jarak_atr", 7.0))
     except (ValueError, TypeError):
         max_sma50_distance_atr = 7.0
+
     sma50_distance_atr = (
         abs(candle["close"] - candle["sma50"]) / candle["atr"]
         if candle["atr"] > 0 else None
@@ -608,67 +603,76 @@ def sinyal():
         sma50_distance_atr is None
         or sma50_distance_atr > max_sma50_distance_atr
     )
-    spread = ask - bid
+    spread = round(ask - bid, 5)
     timeframe_seconds = TF_SECONDS[tf]
-    data_stale = time.time() - (int(candle["time"]) + timeframe_seconds) > 2 * timeframe_seconds
-    reasons = [
-        "SMA20 " + str(candle["sma20"])
-        + (" di atas " if candle["sma20"] > candle["sma50"] else " di bawah atau sama dengan ")
-        + "SMA50 " + str(candle["sma50"])
-        + (" (bullish, +1)" if candle["sma20"] > candle["sma50"] else " (bearish, -1)"),
-        "Close " + str(candle["close"])
-        + (" di atas " if candle["close"] > candle["sma50"] else " di bawah atau sama dengan ")
-        + "SMA50 " + str(candle["sma50"])
-        + (" (bullish, +1)" if candle["close"] > candle["sma50"] else " (bearish, -1)"),
-        "MACD histogram " + str(candle["macd_hist"])
-        + (" di atas nol (bullish, +1)" if candle["macd_hist"] > 0
-           else " di bawah atau sama dengan nol (bearish, -1)"),
-        "RSI " + str(candle["rsi"])
-        + (" di atas 50 (bullish, +1)" if candle["rsi"] > 50
-           else " di bawah atau sama dengan 50 (bearish, -1)"),
-    ]
+    data_stale = time.time() - (int(candle["time"]) + timeframe_seconds) > 3 * timeframe_seconds
+
+    reasons = []
+    if mode == "scalping" and candle.get("ema9") is not None and candle.get("ema21") is not None:
+        reasons.append(
+            f"Fast EMA9 ({candle['ema9']}) "
+            + ("di atas " if candle["ema9"] > candle["ema21"] else "di bawah/sama ")
+            + f"EMA21 ({candle['ema21']}) "
+            + ("(momentum buy, +1)" if candle["ema9"] > candle["ema21"] else "(momentum sell, -1)")
+        )
+    else:
+        reasons.append(
+            f"SMA20 ({candle['sma20']}) "
+            + ("di atas " if candle["sma20"] > candle["sma50"] else "di bawah/sama ")
+            + f"SMA50 ({candle['sma50']}) "
+            + ("(bullish, +1)" if candle["sma20"] > candle["sma50"] else "(bearish, -1)")
+        )
+
+    reasons.extend([
+        f"Close ({candle['close']}) "
+        + ("di atas " if candle["close"] > candle["sma50"] else "di bawah/sama ")
+        + f"SMA50 ({candle['sma50']}) "
+        + ("(+1)" if candle["close"] > candle["sma50"] else "(-1)"),
+        f"MACD histogram ({candle['macd_hist']}) "
+        + ("di atas nol (+1)" if candle["macd_hist"] > 0 else "di bawah/sama nol (-1)"),
+        f"RSI ({candle['rsi']}) "
+        + ("di atas 50 (+1)" if candle["rsi"] > 50 else "di bawah/sama 50 (-1)"),
+    ])
+
     if signal is None:
-        reasons.append("belum ada entry: skor " + str(score)
-                       + " belum mencapai ambang ±" + str(minimum_score))
+        reasons.append(f"belum ada entry: skor {score} belum mencapai ambang ±{minimum_score}")
+
     if distance_rejected:
         if sma50_distance_atr is None:
             reasons.append("entry ditolak: ATR tidak valid untuk mengukur jarak dari SMA50")
         else:
             reasons.append(
-                "entry ditolak agar tidak mengejar harga: close "
-                + str(candle["close"]) + " berjarak "
-                + str(round(sma50_distance_atr, 2))
-                + " ATR dari SMA50 (batas "
-                + str(max_sma50_distance_atr) + " ATR)"
+                f"entry ditolak agar tidak mengejar harga: close {candle['close']} "
+                f"berjarak {round(sma50_distance_atr, 2)} ATR dari SMA50 (batas {max_sma50_distance_atr} ATR)"
             )
         signal = None
     elif signal is not None:
-        reasons.append("arah " + signal + " dipilih karena skor "
-                       + str(score) + " mencapai ambang ±" + str(minimum_score))
+        reasons.append(f"arah {signal} dipilih karena skor {score} mencapai ambang ±{minimum_score}")
 
     if signal is not None and sideways(candle, params["min_jarak_sma_atr"]):
         gap = abs(candle["sma20"] - candle["sma50"]) / candle["atr"]
         reasons.append(
-            "entry ditolak: pasar sideways, jarak SMA20-SMA50 "
-            + str(round(gap, 2)) + " ATR (minimal "
-            + str(params["min_jarak_sma_atr"]) + " ATR)"
+            f"entry ditolak: pasar sideways, jarak SMA20-SMA50 {round(gap, 2)} ATR "
+            f"(minimal {params['min_jarak_sma_atr']} ATR)"
         )
         signal = None
 
-    # Multi-timeframe analysis matrix
+    if mode == "scalping" and signal is not None:
+        if signal == "BUY" and candle["rsi"] > 75:
+            reasons.append(f"entry BUY scalping ditolak: RSI jenuh beli ({candle['rsi']} > 75)")
+            signal = None
+        elif signal == "SELL" and candle["rsi"] < 25:
+            reasons.append(f"entry SELL scalping ditolak: RSI jenuh jual ({candle['rsi']} < 25)")
+            signal = None
+
     tf_matrix = {}
     for test_tf in ("M5", "M15", "H1", "H4", "D1"):
         tf_rows = state["candles"].get(test_tf)
         if tf_rows and len(tf_rows) >= 60:
             tf_data = hitung(tf_rows)
             tf_c = tf_data[-2]
-            if tf_c["sma20"] is not None and tf_c["sma50"] is not None and tf_c["rsi"] is not None and tf_c["macd_hist"] is not None:
-                tf_score = (
-                    (1 if tf_c["sma20"] > tf_c["sma50"] else -1)
-                    + (1 if tf_c["close"] > tf_c["sma50"] else -1)
-                    + (1 if tf_c["macd_hist"] > 0 else -1)
-                    + (1 if tf_c["rsi"] > 50 else -1)
-                )
+            if all(tf_c[k] is not None for k in ("sma20", "sma50", "rsi", "macd_hist")):
+                tf_score = score_for_mode(tf_c, mode)
                 tf_matrix[test_tf] = "BUY" if tf_score >= 2 else ("SELL" if tf_score <= -2 else "NETRAL")
             else:
                 tf_matrix[test_tf] = "NETRAL"
@@ -680,33 +684,21 @@ def sinyal():
 
     mode_reasons = []
     if mode == "scalping":
-        if candle.get("ema9") is not None and candle.get("ema21") is not None:
-            if candle["ema9"] > candle["ema21"]:
-                mode_reasons.append(f"Fast EMA9 ({candle['ema9']}) > EMA21 ({candle['ema21']}) konfirmasi momentum scalping buy")
-            else:
-                mode_reasons.append(f"Fast EMA9 ({candle['ema9']}) < EMA21 ({candle['ema21']}) konfirmasi momentum scalping sell")
-        if candle["rsi"] > 72 and signal == "BUY":
-            mode_reasons.append("Waspada Scalping: RSI > 72 di area jenuh beli, hindari beli di pucuk")
-        elif candle["rsi"] < 28 and signal == "SELL":
-            mode_reasons.append("Waspada Scalping: RSI < 28 di area jenuh jual, hindari jual di dasar")
+        mode_reasons.append("Mode Scalping M15: Target cepat 1.5R dengan Breakeven otomatis di +0.5R")
     elif mode == "daytrade":
         if htf_align:
-            mode_reasons.append("Konfluensi Tinggi: Tren H4 searah dengan sinyal Day Trade H1")
+            mode_reasons.append("Konfluensi Tinggi: Tren H4 searah dengan sinyal Daytrade H1")
         else:
-            mode_reasons.append("Catatan: Tren H4 berbeda, pastikan disiplin pada batas Stop Loss")
+            mode_reasons.append("Catatan: Tren H4 belum searah, patuhi manajemen risiko SL 1.5x ATR")
     elif mode == "swing":
-        mode_reasons.append("Analisa Swing: Memakai toleransi 2.0x ATR untuk menangkap gelombang tren besar")
+        mode_reasons.append("Mode Swing H4: Menangkap gelombang tren utama dengan target 3.0R")
 
     confluence_count = abs(score)
     if signal is not None:
-        base_pct = 70 + (confluence_count - minimum_score) * 8
+        base_pct = 72 + (confluence_count - minimum_score) * 8
         if htf_align:
             base_pct += 10
-        if 45 <= candle["rsi"] <= 68 and signal == "BUY":
-            base_pct += 5
-        elif 32 <= candle["rsi"] <= 55 and signal == "SELL":
-            base_pct += 5
-        confidence = min(96, max(60, base_pct))
+        confidence = min(96, max(62, base_pct))
     else:
         confidence = 40 if not distance_rejected else 25
 
@@ -715,10 +707,14 @@ def sinyal():
     entry_price = ask if signal == "BUY" else (bid if signal == "SELL" else candle["close"])
 
     balance = 10000.0
-    if state.get("portfolio") and state["portfolio"].get("balance"):
-        balance = float(state["portfolio"]["balance"])
+    contract_size = 100.0
+    if state.get("portfolio"):
+        if state["portfolio"].get("balance"):
+            balance = float(state["portfolio"]["balance"])
+        if state["portfolio"].get("contract_size"):
+            contract_size = float(state["portfolio"]["contract_size"])
     risk_money = balance * (float(params["risiko_persen"]) / 100.0)
-    rec_lot = round(max(0.01, min(10.0, risk_money / (sl_points * 100.0))), 2)
+    rec_lot = round(max(0.01, min(10.0, risk_money / max(1.0, sl_points * contract_size))), 2)
 
     ai_copilot = {
         "confidence": confidence,
@@ -799,7 +795,7 @@ def backtest_mode(mode, params):
     def in_session(epoch):
         hour = server_datetime(epoch).tm_hour
         start, end = int(params["jam_mulai"]), int(params["jam_akhir"])
-        return start <= hour < end if start < end else hour >= start or hour < end
+        return is_in_session(hour, start, end)
 
     def cutoff_reached(epoch):
         close_clock = server_datetime(epoch, timeframe_seconds)
@@ -840,6 +836,9 @@ def backtest_mode(mode, params):
 
     for index in range(60, len(rows)):
         candle = data[index]
+        if any(candle[k] is None for k in ("sma20", "sma50", "macd_hist", "rsi", "atr")):
+            continue
+
         if position is not None:
             side = position["side"]
             stop_hit = (
@@ -892,12 +891,7 @@ def backtest_mode(mode, params):
 
         if position is not None or index + 1 >= len(rows):
             continue
-        score = (
-            (1 if candle["sma20"] > candle["sma50"] else -1)
-            + (1 if candle["close"] > candle["sma50"] else -1)
-            + (1 if candle["macd_hist"] > 0 else -1)
-            + (1 if candle["rsi"] > 50 else -1)
-        )
+        score = score_for_mode(candle, mode)
         if abs(score) < float(params["min_skor"]):
             continue
         if sideways(candle, float(params["min_jarak_sma_atr"])):
@@ -978,55 +972,6 @@ def bandingkan():
         except ValueError as error:
             output[mode] = {"error": str(error)}
     return jsonify(output)
-
-
-@app.get("/api/backtest")
-def backtest():
-    tf = request.args.get("tf", "H1")
-    fast = int(request.args.get("fast", 20))
-    slow = int(request.args.get("slow", 50))
-    rows = state["candles"].get(tf)
-    if not rows or len(rows) < slow + 30:
-        return jsonify({"error": "data belum cukup"}), 400
-
-    rows = rows[:-1]  # buang candle berjalan
-    close = [r[4] for r in rows]
-    op = [r[1] for r in rows]
-    f, s = sma(close, fast), sma(close, slow)
-
-    tk = state["tick"]
-    spread = (tk["ask"] - tk["bid"]) if tk else 0.4
-
-    hasil, pos, entry = [], 0, 0.0
-    for i in range(slow, len(rows) - 1):
-        sinyal = 1 if f[i] > s[i] else -1
-        if sinyal != pos:
-            px = op[i + 1]  # eksekusi di open candle berikutnya
-            if pos != 0:
-                hasil.append(pos * (px - entry) - spread)  # biaya spread per transaksi
-            pos, entry = sinyal, px
-
-    if not hasil:
-        return jsonify({"error": "belum ada transaksi selesai pada data ini"}), 400
-
-    menang = sum(x for x in hasil if x > 0)
-    kalah = -sum(x for x in hasil if x < 0)
-    kum, puncak, mdd = 0.0, 0.0, 0.0
-    for x in hasil:
-        kum += x
-        puncak = max(puncak, kum)
-        mdd = max(mdd, puncak - kum)
-
-    return jsonify({
-        "tf": tf, "fast": fast, "slow": slow,
-        "spread_dipakai": round(spread, 2),
-        "jumlah_transaksi": len(hasil),
-        "win_rate_persen": round(sum(1 for x in hasil if x > 0) / len(hasil) * 100, 1),
-        "total_usd_per_0.01_lot": round(sum(hasil), 2),
-        "profit_factor": round(menang / kalah, 2) if kalah > 0 else None,
-        "max_drawdown_usd_per_0.01_lot": round(mdd, 2),
-        "catatan": "asumsi kontrak 100 oz; 1.00 pergerakan harga = 1 USD per 0.01 lot",
-    })
 
 
 if __name__ == "__main__":

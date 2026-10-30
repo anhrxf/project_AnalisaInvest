@@ -1326,9 +1326,7 @@ void ExecutePendingCommands()
       {
          ulong t = PositionGetTicket(i);
          if(t != 0 && PositionGetString(POSITION_SYMBOL) == Sym)
-         {
-            trade.PositionClose(t);
-         }
+            trade.PositionClose(t, (ulong)Deviation);
       }
       return;
    }
@@ -1341,7 +1339,7 @@ void ExecutePendingCommands()
       {
          PrintFormat("Menerima perintah TUTUP POSISI #%I64u dari XAU Terminal.", t);
          trade.SetExpertMagicNumber(MagicNumber);
-         trade.PositionClose(t);
+         trade.PositionClose(t, (ulong)Deviation);
       }
       return;
    }
@@ -1349,12 +1347,22 @@ void ExecutePendingCommands()
    if(StringFind(json, "\"OPEN\"") >= 0)
    {
       string side = JsonField(json, "side");
+      StringToUpper(side);
       double volume = 0.10;
       JsonNumber(json, "volume", volume);
       double sl_pts = 0.0;
       JsonNumber(json, "sl_points", sl_pts);
       double tp_pts = 0.0;
       JsonNumber(json, "tp_points", tp_pts);
+
+      int digits = (int)SymbolInfoInteger(Sym, SYMBOL_DIGITS);
+      double point = SymbolInfoDouble(Sym, SYMBOL_POINT);
+      double stop_level = (double)SymbolInfoInteger(Sym, SYMBOL_TRADE_STOPS_LEVEL) * point;
+      double vol_min = SymbolInfoDouble(Sym, SYMBOL_VOLUME_MIN);
+      double vol_max = SymbolInfoDouble(Sym, SYMBOL_VOLUME_MAX);
+      double vol_step = SymbolInfoDouble(Sym, SYMBOL_VOLUME_STEP);
+
+      volume = FloorVolume(MathMax(vol_min, MathMin(volume, vol_max)), vol_step, VolumeDigits(vol_step));
 
       trade.SetExpertMagicNumber(MagicNumber);
       trade.SetDeviationInPoints((ulong)Deviation);
@@ -1363,10 +1371,17 @@ void ExecutePendingCommands()
       double entry = (side == "BUY") ? SymbolInfoDouble(Sym, SYMBOL_ASK) : SymbolInfoDouble(Sym, SYMBOL_BID);
       double sl = 0.0;
       double tp = 0.0;
+
       if(sl_pts > 0.0)
-         sl = (side == "BUY") ? entry - sl_pts : entry + sl_pts;
+      {
+         double dist_sl = MathMax(sl_pts, stop_level + point * 2);
+         sl = NormalizeDouble((side == "BUY") ? entry - dist_sl : entry + dist_sl, digits);
+      }
       if(tp_pts > 0.0)
-         tp = (side == "BUY") ? entry + tp_pts : entry - tp_pts;
+      {
+         double dist_tp = MathMax(tp_pts, stop_level + point * 2);
+         tp = NormalizeDouble((side == "BUY") ? entry + dist_tp : entry - dist_tp, digits);
+      }
 
       string order_comment = "Manual Terminal";
       bool res = false;
@@ -1375,8 +1390,8 @@ void ExecutePendingCommands()
       else if(side == "SELL")
          res = trade.Sell(volume, Sym, entry, sl, tp, order_comment);
 
-      PrintFormat("Eksekusi order manual %s %.2f lot retcode=%u (%s)",
-                  side, volume, trade.ResultRetcode(), trade.ResultRetcodeDescription());
+      PrintFormat("Eksekusi order manual %s %.2f lot (SL=%.2f, TP=%.2f) retcode=%u (%s)",
+                  side, volume, sl, tp, trade.ResultRetcode(), trade.ResultRetcodeDescription());
    }
 }
 
