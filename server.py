@@ -16,7 +16,7 @@ state = {
     "candles": {},
     "portfolio": None,
     "portfolio_received_at": 0.0,
-    "bot_enabled": True,
+    "bot_enabled": False,
     "bot_mode": "daytrade",
     "bot_mode_configured": False,
     "bot_reported_enabled": False,
@@ -32,31 +32,31 @@ TF_VALID = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"]
 PRESET = {
     "global": {
         "risiko_persen": 0.25,
-        "maks_rugi_harian_persen": 1.0,
+        "maks_rugi_harian_persen": 1,
         "maks_rugi_beruntun": 3,
-        "maks_drawdown_persen": 5.0,
-        "min_jarak_sma_atr": 0.25,
+        "maks_drawdown_persen": 5,
+        "min_jarak_sma_atr": 0.3,
     },
     "scalping": {
         "tf": "M15", "min_skor": 2, "sl_atr": 1.0, "rr": 1.5,
         "breakeven_R": 0.5, "trailing_mulai_R": 1.0, "trailing_atr": 0.5,
-        "maks_transaksi_harian": 10, "spread_maks_atr_persen": 15.0,
-        "jam_mulai": 0, "jam_akhir": 23, "maks_tahan_candle": 16,
-        "tutup_semua_jam": 0, "tutup_jumat_jam": 22,
+        "maks_transaksi_harian": 6, "spread_maks_atr_persen": 10,
+        "jam_mulai": 11, "jam_akhir": 19, "maks_tahan_candle": 16,
+        "tutup_semua_jam": 0, "tutup_jumat_jam": 20,
     },
     "daytrade": {
         "tf": "H1", "min_skor": 2, "sl_atr": 1.5, "rr": 2.0,
         "breakeven_R": 0.75, "trailing_mulai_R": 1.0, "trailing_atr": 0.75,
-        "maks_transaksi_harian": 5, "spread_maks_atr_persen": 10.0,
-        "jam_mulai": 0, "jam_akhir": 23, "maks_tahan_candle": 0,
-        "tutup_semua_jam": 0, "tutup_jumat_jam": 22,
+        "maks_transaksi_harian": 3, "spread_maks_atr_persen": 5,
+        "jam_mulai": 10, "jam_akhir": 20, "maks_tahan_candle": 0,
+        "tutup_semua_jam": 22, "tutup_jumat_jam": 20,
     },
     "swing": {
         "tf": "H4", "min_skor": 3, "sl_atr": 2.0, "rr": 3.0,
         "breakeven_R": 1.0, "trailing_mulai_R": 1.5, "trailing_atr": 1.5,
-        "maks_transaksi_harian": 2, "spread_maks_atr_persen": 8.0,
-        "jam_mulai": 0, "jam_akhir": 23, "maks_tahan_candle": 0,
-        "tutup_semua_jam": 0, "tutup_jumat_jam": 22,
+        "maks_transaksi_harian": 1, "spread_maks_atr_persen": 3,
+        "jam_mulai": 1, "jam_akhir": 21, "maks_tahan_candle": 0,
+        "tutup_semua_jam": 0, "tutup_jumat_jam": 20,
     },
 }
 
@@ -266,8 +266,8 @@ def score_for_mode(item, mode="daytrade"):
         fast_trend = 1 if item["sma20"] > item["sma50"] else -1
 
     price_above_slow = 1 if item["close"] > item["sma50"] else -1
-    macd_impulse = 1 if item["macd_hist"] > 0 else -1
-    rsi_momentum = 1 if item["rsi"] > 50 else -1
+    macd_impulse = 1 if (item.get("macd_hist") is not None and item["macd_hist"] >= 0) else -1
+    rsi_momentum = 1 if (item.get("rsi") is not None and item["rsi"] >= 50) else -1
     return fast_trend + price_above_slow + macd_impulse + rsi_momentum
 
 
@@ -513,6 +513,11 @@ def bot_control():
             return jsonify({"error": "mode bot tidak valid"}), 400
         state["bot_mode"] = mode
         state["bot_mode_configured"] = True
+        if payload["enabled"]:
+            received_at = state["portfolio_received_at"]
+            if state["portfolio"] is None or time.time() - received_at > 60:
+                state["bot_enabled"] = False
+                return jsonify({"error": "menunggu koneksi EA akun demo"}), 409
         state["bot_enabled"] = payload["enabled"]
 
     received_at = state["portfolio_received_at"]
@@ -607,23 +612,11 @@ def sinyal():
     timeframe_seconds = TF_SECONDS[tf]
     data_stale = time.time() - (int(candle["time"]) + timeframe_seconds) > 3 * timeframe_seconds
 
-    reasons = []
-    if mode == "scalping" and candle.get("ema9") is not None and candle.get("ema21") is not None:
-        reasons.append(
-            f"Fast EMA9 ({candle['ema9']}) "
-            + ("di atas " if candle["ema9"] > candle["ema21"] else "di bawah/sama ")
-            + f"EMA21 ({candle['ema21']}) "
-            + ("(momentum buy, +1)" if candle["ema9"] > candle["ema21"] else "(momentum sell, -1)")
-        )
-    else:
-        reasons.append(
-            f"SMA20 ({candle['sma20']}) "
-            + ("di atas " if candle["sma20"] > candle["sma50"] else "di bawah/sama ")
-            + f"SMA50 ({candle['sma50']}) "
-            + ("(bullish, +1)" if candle["sma20"] > candle["sma50"] else "(bearish, -1)")
-        )
-
-    reasons.extend([
+    reasons = [
+        f"SMA20 ({candle['sma20']}) "
+        + ("di atas " if candle["sma20"] > candle["sma50"] else "di bawah/sama ")
+        + f"SMA50 ({candle['sma50']}) "
+        + ("(bullish, +1)" if candle["sma20"] > candle["sma50"] else "(bearish, -1)"),
         f"Close ({candle['close']}) "
         + ("di atas " if candle["close"] > candle["sma50"] else "di bawah/sama ")
         + f"SMA50 ({candle['sma50']}) "
@@ -632,7 +625,14 @@ def sinyal():
         + ("di atas nol (+1)" if candle["macd_hist"] > 0 else "di bawah/sama nol (-1)"),
         f"RSI ({candle['rsi']}) "
         + ("di atas 50 (+1)" if candle["rsi"] > 50 else "di bawah/sama 50 (-1)"),
-    ])
+    ]
+    if mode == "scalping" and candle.get("ema9") is not None and candle.get("ema21") is not None:
+        reasons.append(
+            f"Fast EMA9 ({candle['ema9']}) "
+            + ("di atas " if candle["ema9"] > candle["ema21"] else "di bawah/sama ")
+            + f"EMA21 ({candle['ema21']}) "
+            + ("(momentum buy, +1)" if candle["ema9"] > candle["ema21"] else "(momentum sell, -1)")
+        )
 
     if signal is None:
         reasons.append(f"belum ada entry: skor {score} belum mencapai ambang ±{minimum_score}")
@@ -657,13 +657,7 @@ def sinyal():
         )
         signal = None
 
-    if mode == "scalping" and signal is not None:
-        if signal == "BUY" and candle["rsi"] > 75:
-            reasons.append(f"entry BUY scalping ditolak: RSI jenuh beli ({candle['rsi']} > 75)")
-            signal = None
-        elif signal == "SELL" and candle["rsi"] < 25:
-            reasons.append(f"entry SELL scalping ditolak: RSI jenuh jual ({candle['rsi']} < 25)")
-            signal = None
+
 
     tf_matrix = {}
     for test_tf in ("M5", "M15", "H1", "H4", "D1"):
@@ -684,21 +678,41 @@ def sinyal():
 
     mode_reasons = []
     if mode == "scalping":
-        mode_reasons.append("Mode Scalping M15: Target cepat 1.5R dengan Breakeven otomatis di +0.5R")
+        mode_reasons.append("Mode Scalping M15: Eksekusi momentum cepat dengan target 1.5R dan proteksi Breakeven +0.5R")
+        if candle.get("ema9") is not None and candle.get("ema21") is not None:
+            if candle["ema9"] > candle["ema21"]:
+                mode_reasons.append(f"Konfirmasi Fast EMA9 ({candle['ema9']}) > EMA21 ({candle['ema21']}) mendukung momentum BUY")
+            else:
+                mode_reasons.append(f"Konfirmasi Fast EMA9 ({candle['ema9']}) < EMA21 ({candle['ema21']}) mendukung momentum SELL")
+        if candle["rsi"] > 75 and signal == "BUY":
+            mode_reasons.append(f"Waspada Scalping: RSI jenuh beli ({candle['rsi']} > 75), disarankan pasang trailing stop ketat")
+        elif candle["rsi"] < 25 and signal == "SELL":
+            mode_reasons.append(f"Waspada Scalping: RSI jenuh jual ({candle['rsi']} < 25), disarankan pasang trailing stop ketat")
     elif mode == "daytrade":
         if htf_align:
-            mode_reasons.append("Konfluensi Tinggi: Tren H4 searah dengan sinyal Daytrade H1")
+            mode_reasons.append("Konfluensi Tinggi: Tren H4 searah dengan sinyal Daytrade H1, probabilitas tinggi")
         else:
-            mode_reasons.append("Catatan: Tren H4 belum searah, patuhi manajemen risiko SL 1.5x ATR")
+            mode_reasons.append("Catatan Daytrade: Tren H4 belum searah, patuhi batas Stop Loss 1.5x ATR")
     elif mode == "swing":
-        mode_reasons.append("Mode Swing H4: Menangkap gelombang tren utama dengan target 3.0R")
+        if tf_matrix.get("D1") == signal and signal is not None:
+            mode_reasons.append("Konfluensi Makro D1: Tren H4 searah dengan tren besar D1, potensi gelombang 3.0R optimal")
+        else:
+            mode_reasons.append("Mode Swing H4: Menangkap gelombang tren utama dengan target 3.0R dan trailing stop 1.5x ATR")
 
     confluence_count = abs(score)
     if signal is not None:
         base_pct = 72 + (confluence_count - minimum_score) * 8
         if htf_align:
             base_pct += 10
-        confidence = min(96, max(62, base_pct))
+        if 48 <= candle["rsi"] <= 68 and signal == "BUY":
+            base_pct += 5
+        elif 32 <= candle["rsi"] <= 52 and signal == "SELL":
+            base_pct += 5
+        if candle["rsi"] > 78 and signal == "BUY":
+            base_pct -= 12
+        elif candle["rsi"] < 22 and signal == "SELL":
+            base_pct -= 12
+        confidence = min(96, max(55, base_pct))
     else:
         confidence = 40 if not distance_rejected else 25
 
@@ -871,10 +885,19 @@ def backtest_mode(mode, params):
                         position["best"] - position["atr"] * float(params["trailing_atr"])
                     )
                     new_stop = min(new_stop, trail) if side < 0 else max(new_stop, trail)
-                new_stop_hit = (
-                    rows[index][2] >= new_stop if side < 0
-                    else rows[index][3] <= new_stop
-                )
+
+                is_entry_bar = (index == position["entry_index"])
+                if is_entry_bar:
+                    new_stop_hit = (
+                        rows[index][4] >= new_stop if side < 0
+                        else rows[index][4] <= new_stop
+                    )
+                else:
+                    new_stop_hit = (
+                        rows[index][2] >= new_stop if side < 0
+                        else rows[index][3] <= new_stop
+                    )
+
                 if new_stop_hit:
                     finish_position(index, new_stop, "breakeven_atau_trailing")
                 elif target_hit:

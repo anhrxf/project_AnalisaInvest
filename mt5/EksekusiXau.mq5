@@ -930,7 +930,8 @@ void ManageOpenPositions()
       bool should_modify = false;
       if(progress_r >= position_breakeven)
       {
-         candidate_sl = is_buy ? entry + entry_spread : entry - entry_spread;
+         double be_buffer = MathMax(entry_spread, point * 10);
+         candidate_sl = is_buy ? entry + be_buffer : entry - be_buffer;
          should_modify = true;
       }
       if(progress_r >= position_trailing_start)
@@ -954,10 +955,10 @@ void ManageOpenPositions()
       if(!is_buy && candidate_sl >= current_sl - point * 0.5)
          continue;
 
-      if((is_buy && market_price <= candidate_sl) ||
-         (!is_buy && market_price >= candidate_sl))
+      if((is_buy && candidate_sl > entry && market_price <= candidate_sl) ||
+         (!is_buy && candidate_sl < entry && market_price >= candidate_sl))
       {
-         PrintFormat("SL trailing posisi %I64u terlewati saat rebound; menutup posisi.",
+         PrintFormat("SL trailing/BE posisi %I64u terlewati saat koreksi harga; menutup posisi.",
                      ticket);
          if(!trade.PositionClose(ticket, (ulong)Deviation))
             PrintFormat("Peringatan: tutup posisi %I64u gagal, retcode=%u (%s).",
