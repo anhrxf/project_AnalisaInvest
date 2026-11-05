@@ -348,7 +348,7 @@ function renderStrategySignal() {
     && numericValues.every(Number.isFinite);
   const minScore = Number.isFinite(Number(signal?.min_skor))
     ? Number(signal.min_skor)
-    : ({ scalping: 2, daytrade: 2, swing: 3 }[state.botMode] || 2);
+    : ({ scalping: 2, daytrade: 2, swing: 3, nekat: 1 }[state.botMode] || 1);
   const sma20 = Number(indicator?.sma20);
   const sma50 = Number(indicator?.sma50);
   const close = Number(indicator?.close);
@@ -1033,7 +1033,7 @@ function updateBotControls(data) {
   const modeApplied = data.applied_mode === state.botMode;
   const modePill = document.querySelector("#topbar-mode-pill");
   if (modePill) {
-    const modeNames = { scalping: "Scalping · M15", daytrade: "Day Trade · H1", swing: "Swing · H4" };
+    const modeNames = { scalping: "Scalping · M15", daytrade: "Day Trade · H1", swing: "Swing · H4", nekat: "Nekat Trade · M5" };
     modePill.textContent = modeNames[state.botMode] || state.botMode;
     modePill.style.display = "inline-flex";
   }
@@ -1130,7 +1130,7 @@ async function changeBotMode() {
   const newMode = elements.botMode.value;
   state.botMode = newMode;
 
-  const modeTfMap = { scalping: "M15", daytrade: "H1", swing: "H4" };
+  const modeTfMap = { scalping: "M15", daytrade: "H1", swing: "H4", nekat: "M5" };
   const targetTf = modeTfMap[newMode] || "H1";
   setTimeframe(targetTf);
 

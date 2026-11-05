@@ -8,7 +8,8 @@ enum ENUM_MODE
 {
    MODE_SCALPING,
    MODE_DAYTRADE,
-   MODE_SWING
+   MODE_SWING,
+   MODE_NEKAT
 };
 
 input ENUM_MODE ModeTrading = MODE_DAYTRADE;
@@ -21,6 +22,7 @@ input double MaksDrawdownPersen = 5.0;
 input int Deviation = 20;
 input int PollDetik = 5;
 input bool GunakanFilterJam = false;
+input bool AbaikanBatasRugiBeruntun = false;
 
 CTrade trade;
 string global_prefix;
@@ -125,6 +127,7 @@ string ModeName(ENUM_MODE mode)
    if(mode == MODE_SCALPING) return "scalping";
    if(mode == MODE_DAYTRADE) return "daytrade";
    if(mode == MODE_SWING) return "swing";
+   if(mode == MODE_NEKAT) return "nekat";
    return "";
 }
 
@@ -133,6 +136,7 @@ int ModeId(string mode)
    if(mode == "scalping") return MODE_SCALPING;
    if(mode == "daytrade") return MODE_DAYTRADE;
    if(mode == "swing") return MODE_SWING;
+   if(mode == "nekat") return MODE_NEKAT;
    return -1;
 }
 
@@ -462,9 +466,9 @@ int CountTodayEntries(datetime day_start, datetime now)
    return count;
 }
 
-int CountConsecutiveLosses(datetime now)
+int CountConsecutiveLosses(datetime from_time, datetime now)
 {
-   if(!HistorySelect(0, now))
+   if(!HistorySelect(from_time, now))
    {
       PrintFormat("Entry ditolak: gagal membaca riwayat kerugian, error=%d.", GetLastError());
       return -1;
@@ -1066,12 +1070,12 @@ void ProcessSignal()
       return;
    }
 
-   int consecutive_losses = CountConsecutiveLosses(now);
+   int consecutive_losses = CountConsecutiveLosses(day_start, now);
    if(consecutive_losses < 0)
       return;
-   if(consecutive_losses >= effective_consecutive_losses)
+   if(!AbaikanBatasRugiBeruntun && active_mode != "nekat" && consecutive_losses >= effective_consecutive_losses)
    {
-      Reject(StringFormat("rugi beruntun %d mencapai batas %d.",
+      Reject(StringFormat("rugi beruntun hari ini %d mencapai batas %d.",
                           consecutive_losses, effective_consecutive_losses));
       return;
    }

@@ -11,6 +11,7 @@ class TradingModeApiTests(unittest.TestCase):
         server.state["candles"] = {}
         self.client = server.app.test_client()
         starts = {
+            "M5": 1736121600,
             "M15": 1736121600,
             "H1": 1736121600,
             "H4": 1736121600,
@@ -40,6 +41,7 @@ class TradingModeApiTests(unittest.TestCase):
             "scalping": ("M15", 2, 1.0, 1.5, 0.5, 1.0, 0.5, 6, 10, 11, 19, 16, 0, 20),
             "daytrade": ("H1", 2, 1.5, 2.0, 0.75, 1.0, 0.75, 3, 5, 10, 20, 0, 22, 20),
             "swing": ("H4", 3, 2.0, 3.0, 1.0, 1.5, 1.5, 1, 3, 1, 21, 0, 0, 20),
+            "nekat": ("M5", 1, 0.8, 1.5, 0.3, 0.5, 0.4, 20, 15, 0, 23, 12, 0, 23),
         }
         fields = (
             "tf", "min_skor", "sl_atr", "rr", "breakeven_R",
@@ -114,6 +116,14 @@ class TradingModeApiTests(unittest.TestCase):
         self.assertTrue(data["jarak_ditolak"])
         self.assertGreater(data["jarak_sma50_atr"], 3)
         self.assertIn("tidak mengejar harga", data["alasan"])
+
+    def test_nekat_mode_signal(self):
+        response = self.client.get("/api/sinyal?mode=nekat")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["mode"], "nekat")
+        self.assertEqual(data["tf"], "M5")
+        self.assertEqual(data["min_skor"], 1)
 
     def test_backtest_v2_and_comparison_return_required_summaries(self):
         response = self.client.get("/api/backtest_v2?mode=daytrade")

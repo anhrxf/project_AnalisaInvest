@@ -74,10 +74,10 @@ class PortfolioApiTests(unittest.TestCase):
 
         changed = self.client.post(
             "/api/bot",
-            json={"enabled": False, "mode": "scalping"},
+            json={"enabled": False, "mode": "nekat"},
         )
         self.assertEqual(changed.status_code, 200)
-        self.assertEqual(changed.get_json()["mode"], "scalping")
+        self.assertEqual(changed.get_json()["mode"], "nekat")
 
         invalid = self.client.post(
             "/api/bot",
@@ -88,7 +88,7 @@ class PortfolioApiTests(unittest.TestCase):
     def test_strategy_signal_timeframes_support_all_presets(self):
         now = int(time.time())
         server.state["tick"] = {"bid": 2069.0, "ask": 2069.2}
-        for timeframe, seconds in (("M15", 900), ("H1", 3600), ("H4", 14400)):
+        for timeframe, seconds in (("M5", 300), ("M15", 900), ("H1", 3600), ("H4", 14400)):
             base = (now // seconds) * seconds - 69 * seconds
             server.state["candles"][timeframe] = [
                 [base + index * seconds, 2000 + index * 0.01 - 0.05,

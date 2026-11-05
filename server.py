@@ -58,6 +58,13 @@ PRESET = {
         "jam_mulai": 1, "jam_akhir": 21, "maks_tahan_candle": 0,
         "tutup_semua_jam": 0, "tutup_jumat_jam": 20,
     },
+    "nekat": {
+        "tf": "M5", "min_skor": 1, "sl_atr": 0.8, "rr": 1.5,
+        "breakeven_R": 0.3, "trailing_mulai_R": 0.5, "trailing_atr": 0.4,
+        "maks_transaksi_harian": 20, "spread_maks_atr_persen": 15,
+        "jam_mulai": 0, "jam_akhir": 23, "maks_tahan_candle": 12,
+        "tutup_semua_jam": 0, "tutup_jumat_jam": 23,
+    },
 }
 
 TF_SECONDS = {
@@ -74,8 +81,8 @@ PRESET_NUMERIC_FIELDS = {
 
 
 def mode_params(mode):
-    if mode not in ("scalping", "daytrade", "swing"):
-        raise ValueError("mode harus scalping, daytrade, atau swing")
+    if mode not in ("scalping", "daytrade", "swing", "nekat"):
+        raise ValueError("mode harus scalping, daytrade, swing, atau nekat")
     return {**PRESET[mode], **PRESET["global"]}
 
 
@@ -260,7 +267,7 @@ def hitung(rows):
 
 def score_for_mode(item, mode="daytrade"):
     """Skor spesifik sesuai karakter mode trading."""
-    if mode == "scalping" and item.get("ema9") is not None and item.get("ema21") is not None:
+    if mode in ("scalping", "nekat") and item.get("ema9") is not None and item.get("ema21") is not None:
         fast_trend = 1 if item["ema9"] > item["ema21"] else -1
     else:
         fast_trend = 1 if item["sma20"] > item["sma50"] else -1
@@ -386,7 +393,7 @@ def ingest_portfolio():
     reported_mode = payload.get("bot_mode", "daytrade")
     state["bot_reported_mode"] = (
         reported_mode
-        if reported_mode in ("scalping", "daytrade", "swing")
+        if reported_mode in ("scalping", "daytrade", "swing", "nekat")
         else "daytrade"
     )
     if not state["bot_mode_configured"]:
@@ -509,7 +516,7 @@ def bot_control():
         mode = payload.get("mode", state["bot_mode"])
         if mode == "day_trade":
             mode = "daytrade"
-        if mode not in ("scalping", "daytrade", "swing"):
+        if mode not in ("scalping", "daytrade", "swing", "nekat"):
             return jsonify({"error": "mode bot tidak valid"}), 400
         state["bot_mode"] = mode
         state["bot_mode_configured"] = True
@@ -596,9 +603,9 @@ def sinyal():
         else None
     )
     try:
-        max_sma50_distance_atr = float(request.args.get("maks_jarak_atr", 7.0))
+        max_sma50_distance_atr = float(request.args.get("maks_jarak_atr", 15.0 if mode == "nekat" else 7.0))
     except (ValueError, TypeError):
-        max_sma50_distance_atr = 7.0
+        max_sma50_distance_atr = 15.0 if mode == "nekat" else 7.0
 
     sma50_distance_atr = (
         abs(candle["close"] - candle["sma50"]) / candle["atr"]
@@ -606,7 +613,7 @@ def sinyal():
     )
     distance_rejected = (
         sma50_distance_atr is None
-        or sma50_distance_atr > max_sma50_distance_atr
+        or (mode != "nekat" and sma50_distance_atr > max_sma50_distance_atr)
     )
     spread = round(ask - bid, 5)
     timeframe_seconds = TF_SECONDS[tf]
@@ -626,7 +633,7 @@ def sinyal():
         f"RSI ({candle['rsi']}) "
         + ("di atas 50 (+1)" if candle["rsi"] > 50 else "di bawah/sama 50 (-1)"),
     ]
-    if mode == "scalping" and candle.get("ema9") is not None and candle.get("ema21") is not None:
+    if mode in ("scalping", "nekat") and candle.get("ema9") is not None and candle.get("ema21") is not None:
         reasons.append(
             f"Fast EMA9 ({candle['ema9']}) "
             + ("di atas " if candle["ema9"] > candle["ema21"] else "di bawah/sama ")
@@ -649,7 +656,7 @@ def sinyal():
     elif signal is not None:
         reasons.append(f"arah {signal} dipilih karena skor {score} mencapai ambang ±{minimum_score}")
 
-    if signal is not None and sideways(candle, params["min_jarak_sma_atr"]):
+    if mode != "nekat" and signal is not None and sideways(candle, params["min_jarak_sma_atr"]):
         gap = abs(candle["sma20"] - candle["sma50"]) / candle["atr"]
         reasons.append(
             f"entry ditolak: pasar sideways, jarak SMA20-SMA50 {round(gap, 2)} ATR "
@@ -673,11 +680,18 @@ def sinyal():
         else:
             tf_matrix[test_tf] = "NETRAL"
 
-    htf_target = "H4" if mode in ("scalping", "daytrade") else "D1"
+    htf_target = "H1" if mode == "nekat" else ("H4" if mode in ("scalping", "daytrade") else "D1")
     htf_align = (tf_matrix.get(htf_target) == signal) and (signal is not None)
 
     mode_reasons = []
-    if mode == "scalping":
+    if mode == "nekat":
+        mode_reasons.append("Mode Nekat M5: Eksekusi agresif batas skor minimum 1, target cepat 1.5R, breakeven +0.3R")
+        if candle.get("ema9") is not None and candle.get("ema21") is not None:
+            if candle["ema9"] > candle["ema21"]:
+                mode_reasons.append(f"Fast Momentum EMA9 ({candle['ema9']}) > EMA21 ({candle['ema21']}) mendukung BUY agresif")
+            else:
+                mode_reasons.append(f"Fast Momentum EMA9 ({candle['ema9']}) < EMA21 ({candle['ema21']}) mendukung SELL agresif")
+    elif mode == "scalping":
         mode_reasons.append("Mode Scalping M15: Eksekusi momentum cepat dengan target 1.5R dan proteksi Breakeven +0.5R")
         if candle.get("ema9") is not None and candle.get("ema21") is not None:
             if candle["ema9"] > candle["ema21"]:
@@ -981,7 +995,7 @@ def bandingkan():
         "profit_factor", "max_drawdown_persen", "return_persen", "peringatan",
     )
     output = {}
-    for mode in ("scalping", "daytrade", "swing"):
+    for mode in ("scalping", "daytrade", "swing", "nekat"):
         try:
             result = backtest_mode(mode, mode_params(mode))
             item = {key: result[key] for key in summary_fields}
@@ -998,4 +1012,4 @@ def bandingkan():
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    app.run(host="127.0.0.1", port=5000, debug=False)
